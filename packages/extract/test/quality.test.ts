@@ -41,6 +41,9 @@ import {
     type Finding,
     type ProvenflowConfig
 } from '../src/index.js';
+import { packageRoots } from '../src/architecture.js';
+import type { Facts } from '../src/ir.js';
+import { internalOf } from '../src/quality/duplication.js';
 import { complexityOf } from '../src/typescript-complexity.js';
 
 const QUALITY = fileURLToPath(new URL('./fixtures/quality', import.meta.url));
@@ -108,6 +111,29 @@ describe('duplication', () => {
             expect(clones.every(f => !/Export it from/.test(f.fix ?? ''))).toBe(true);
             const without = await extractProject(root, { ...quick, config: { packageEntries: false, duplication: { minTokens: 100, minLines: 10 } } });
             expect(without.findings.filter(f => f.rule === 'copied-internals')).toEqual([]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('takes a package entry as declared (a JavaScript package), and ignores entry fields that are not strings (src/index.ts then)', () => {
+        const root = mkdtempSync(join(tmpdir(), 'pflow-entries-'));
+        try {
+            const write = (file: string, text: string) => {
+                execFileSync('mkdir', ['-p', join(root, file, '..')]);
+                writeFileSync(join(root, file), text);
+            };
+            write('packages/lib/package.json', JSON.stringify({ name: 'lib', main: 'index.js' }));
+            write('packages/odd/package.json', JSON.stringify({ name: 'odd', main: 5, types: { path: 'x' } }));
+            write('packages/ts/package.json', JSON.stringify({ name: 'ts', main: 'out/index.js', types: 'out/index.d.ts' }));
+            const files = ['packages/lib/index.js', 'packages/lib/rates.js', 'packages/odd/src/index.ts', 'packages/ts/src/index.ts'];
+            const imports = [{ specifier: 'lib', loc: { file: 'packages/odd/src/index.ts', line: 1 }, typeOnly: false }];
+            const modules = files.map(file => ({ file, imports: file.startsWith('packages/odd') ? imports : [], isTest: false }));
+            const packages = packageRoots({ root, files, modules } as unknown as Facts);
+            expect(Object.fromEntries(packages.entries)).toEqual({ 'packages/lib': 'packages/lib/index.js', 'packages/odd': 'packages/odd/src/index.ts', 'packages/ts': 'packages/ts/src/index.ts' });
+            expect(internalOf(packages, 'packages/odd/src/index.ts', 'packages/lib/rates.js')).toEqual({ root: 'packages/lib', entry: 'packages/lib/index.js' });
+            expect(packages.uses('packages/odd', 'packages/lib')).toBe(true);
+            expect(packages.uses('packages/lib', 'packages/odd')).toBe(false);
         } finally {
             rmSync(root, { recursive: true, force: true });
         }

@@ -60,3 +60,7 @@ export class Badge extends Widget {
         return selected ? '[x]' : '[ ]';
     }
 }
+
+export function draw(shape: string, override: boolean): string {
+    return override ? shape.toUpperCase() : shape; // override is a parameter here, not a modifier
+}

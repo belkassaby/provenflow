@@ -484,12 +484,16 @@ project's tests (TypeScript and JavaScript as vitest, Python as pytest) to keep 
 back. Its header has the counterexample, the property, the replay's verdict and the fix.
 
 A `cannot-settle` property (`AG EF`) is broken by the missing way out, not by reaching the state.
-Its test makes the calls of the counterexample, then looks for calls of up to 2 of the class's
-methods that bring the field back to one of its resting values, each sequence on a new instance (at
-most 300 tries). The methods are read from the class when the test runs, so the `reset()` or
-`cancel()` a fix adds is found: the test fails while there is no way out and passes once there is.
-Because it calls every method of the class with stand-in arguments, read it before moving it among
-the project's tests.
+Its test makes the calls of the counterexample, then looks for calls of up to 2 methods (none at
+first) that bring the field back to one of its resting values, each sequence on a new instance (at
+most 300 tries, made one at a time). The methods are read when the test runs, so the `reset()` or
+`cancel()` a fix adds is found: those of the class and the classes it extends, and functions set on
+an instance (`reset = () => …`), less those declared `private` or `protected` (or named with a
+leading underscore in Python), which callers cannot use. The resting values are the machine's
+initial values and the terminal states that provenflow.config.json declares when the test runs
+(else those of the analysis), so declaring the last state terminal is a fix too. The test fails while
+there is no way out and passes once there is. Because it calls the class's methods with stand-in
+arguments, read it before moving it among the project's tests.
 
 Counterexamples that cannot be driven this way (no class owns the state, a call the replay cannot
 make) stay **skeletons**: the steps to replay, to finish by hand. report.md marks them.

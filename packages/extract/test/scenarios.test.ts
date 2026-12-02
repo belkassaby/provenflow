@@ -105,6 +105,11 @@ describe('counterexamples as regression tests', () => {
         const after = pytest();
         expect(after.stderr).toBe('');
         expect(after.status).toBe(0);
+        // Or the other fix: JAMMED declared terminal, read when the test runs.
+        writeFileSync(join(root, 'door.py'), DOOR);
+        expect(pytest().status).not.toBe(0);
+        writeFileSync(join(root, 'provenflow.config.json'), JSON.stringify({ machines: { [settle.subject]: { terminal: [settle.counterexample!.at(-1)!.state] } } }));
+        expect(pytest().status).toBe(0);
     }, 120_000);
 
     it('writes a TypeScript test for "can always settle" that fails while there is no way out, and passes once the fix adds one', async () => {
@@ -132,11 +137,23 @@ ${extra}}
         const before = vitest(root);
         expect(before.ok).toBe(false);
         expect(before.output).toMatch(/no call of up to 2 methods brings status back to 'idle'/);
+        // A private method is no way out for callers.
         writeFileSync(join(root, 'job.ts'), job(`
-    retry(): void {
+    private retry(): void {
         if (this.status === 'stalled') this.status = 'idle';
     }
 `));
-        expect(vitest(root).output).toMatch(/passed/);
+        expect(vitest(root).ok).toBe(false);
+        // The fix: a way out, here as a function set on the instance.
+        writeFileSync(join(root, 'job.ts'), job(`
+    retry = (): void => {
+        if (this.status === 'stalled') this.status = 'idle';
+    };
+`));
+        expect(vitest(root).output).toMatch(/1 passed/);
+        // Or the other fix: 'stalled' declared terminal, read when the test runs (no call needed).
+        writeFileSync(join(root, 'job.ts'), job(''));
+        writeFileSync(join(root, 'provenflow.config.json'), JSON.stringify({ machines: { 'Job.status': { terminal: ['stalled'] } } }));
+        expect(vitest(root).output).toMatch(/1 passed/);
     }, 240_000);
 });

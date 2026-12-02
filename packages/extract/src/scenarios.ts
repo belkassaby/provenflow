@@ -33,9 +33,10 @@ export function scenarioFor(f: Finding, context: ScenarioContext): Scenario {
     const python = !!f.loc?.file.endsWith('.py');
     const plan = planFor(f, context);
     const source = plan ? relative(context.folder, `${context.root}/${plan.file}`).split('\\').join('/') : '';
-    if (plan && python && plan.steps.every(s => s.mode === 'call')) return { runnable: true, text: plan.expect.settle ? pytestSettleTest(f, plan, source) : pytestTest(f, plan, source) };
+    const settle = plan?.expect.settle ? settleOf(f, plan, context) : undefined;
+    if (plan && python && plan.steps.every(s => s.mode === 'call')) return { runnable: true, text: settle ? pytestSettleTest(f, plan, source, settle) : pytestTest(f, plan, source) };
     const imported = source.startsWith('.') ? source : `./${source}`;
-    if (plan && !python) return { runnable: true, text: plan.expect.settle ? vitestSettleTest(f, plan, imported) : vitestTest(f, plan, imported) };
+    if (plan && !python) return { runnable: true, text: settle ? vitestSettleTest(f, plan, imported, settle) : vitestTest(f, plan, imported) };
     return { runnable: false, text: python ? pytestSkeleton(f) : vitestSkeleton(f) };
 }
 
@@ -45,6 +46,23 @@ function planFor(f: Finding, context: ScenarioContext): ReplayPlan | undefined {
     if (f.rule !== 'cannot-settle' || !f.states?.length) return undefined;
     const plan = replayPlan(f, context.models, context.facts);
     return plan?.field && plan.steps.every(s => s.mode === 'call') ? { ...plan, expect: { settle: f.states } } : undefined;
+}
+
+/** What a "can always settle" test needs to find the resting values when it runs. */
+interface Settle {
+    /** The machine's key under `machines` in provenflow.config.json. */
+    key: string;
+    /** Its initial values, resting values whatever the config says. */
+    initial: string[];
+    /** provenflow.config.json, relative to the folder the test is written to. */
+    config: string;
+}
+
+function settleOf(f: Finding, plan: ReplayPlan, context: ScenarioContext): Settle {
+    const model = context.models.find(m => m.id === f.model);
+    const initial = (model?.model.states ?? []).filter(s => s.initial).map(s => model!.values[s.name] ?? s.name).filter(v => v !== 'unset');
+    const config = relative(context.folder, `${context.root}/provenflow.config.json`).split('\\').join('/');
+    return { key: model?.configKey ?? f.subject, initial, config: config.startsWith('.') ? config : `./${config}` };
 }
 
 /**
@@ -132,19 +150,17 @@ ${plan.steps.map(s => `    call(o, ${JSON.stringify(s.method)})`).join('\n')}
 const SETTLE_DEPTH = 2;
 
 function settleIntro(f: Finding, plan: ReplayPlan, comment: string): string {
-    return `${comment} After the calls of the counterexample, it looks for calls of up to ${SETTLE_DEPTH} of the class's methods that bring
-${comment} ${plan.field} back to a resting value, each on a new instance. It fails while there is none, and passes
-${comment} once the fix adds a way out: ${oneLine(f.fix)}`;
+    return `${comment} After the calls of the counterexample, it looks for calls of up to ${SETTLE_DEPTH} of the methods callers can use (none
+${comment} at first) that bring ${plan.field} back to a resting value, each on a new instance: the machine's initial
+${comment} values, and its terminal states as provenflow.config.json declares them when the test runs (else those
+${comment} of the analysis). It fails while there is no way out, and passes once the fix adds one: ${oneLine(f.fix)}`;
 }
 
-function settleFailure(plan: ReplayPlan): string {
-    return `no call of up to ${SETTLE_DEPTH} methods brings ${plan.field} back to ${plan.expect.settle!.map(v => `'${v}'`).join(', ')}`;
-}
-
-function vitestSettleTest(f: Finding, plan: ReplayPlan, source: string): string {
+function vitestSettleTest(f: Finding, plan: ReplayPlan, source: string, settle: Settle): string {
     return `// Regression test written by pflow extract from a counterexample.
 ${header(f, '//')}${settleIntro(f, plan, '//')}
-// Move it among the project's tests (and update the import path) to keep the bug from coming back.
+// Move it among the project's tests (and update the import and config paths) to keep the bug from coming back.
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 
 ${TS_HARNESS}
@@ -159,20 +175,22 @@ describe(${JSON.stringify(`${f.subject}: ${f.rule}`)}, () => {
         const prefix = ${JSON.stringify(plan.steps.map(s => s.method))};
         const o: any = create(C);
         for (const m of prefix) await call(o, m);
-        const way = await wayOut(C, prefix, ${JSON.stringify(plan.field)}, ${JSON.stringify(plan.expect.settle)}, ${SETTLE_DEPTH});
-        expect(way, ${JSON.stringify(settleFailure(plan))}).toBeDefined();
+        const values = restingValues(new URL(${JSON.stringify(settle.config)}, import.meta.url), ${JSON.stringify(settle.key)}, ${JSON.stringify(settle.initial)}, ${JSON.stringify(plan.expect.settle)});
+        const hidden = hiddenIn(readFileSync(new URL(${JSON.stringify(source)}, import.meta.url), 'utf8'));
+        const way = await wayOut(C, prefix, ${JSON.stringify(plan.field)}, values, ${SETTLE_DEPTH}, hidden);
+        expect(way, \`no call of up to ${SETTLE_DEPTH} methods brings ${plan.field} back to \${values.map(v => \`'\${v}'\`).join(', ')}\`).toBeDefined();
     }, 120_000);
 });
 `;
 }
 
-function pytestSettleTest(f: Finding, plan: ReplayPlan, source: string): string {
+function pytestSettleTest(f: Finding, plan: ReplayPlan, source: string, settle: Settle): string {
     const name = plan.file.split('/').pop()!.replace(/\.py$/, '');
     const fromHere = (path: string) => (path === '.' ? 'HERE' : `HERE / ${JSON.stringify(path)}`);
     return `"""Regression test written by pflow extract from a counterexample.
 
 ${header(f, '').replace(/^ /gm, '')}${settleIntro(f, plan, '').replace(/^ /gm, '')}
-Move it among the project's tests (and update SOURCE) to keep the bug from coming back.
+Move it among the project's tests (and update SOURCE and CONFIG) to keep the bug from coming back.
 """
 from pathlib import Path
 
@@ -182,6 +200,7 @@ ${PY_SETTLE_HARNESS}
 
 HERE = Path(__file__).resolve().parent
 SOURCE = ${fromHere(source)}
+CONFIG = ${fromHere(settle.config.replace(/^\.\//, ''))}
 PREFIX = ${JSON.stringify(plan.steps.map(s => s.method))}
 
 
@@ -191,8 +210,9 @@ def test_counterexample():
     o = create(cls)
     for m in PREFIX:
         call(o, m)
-    way = way_out(cls, PREFIX, ${JSON.stringify(plan.field)}, ${JSON.stringify(plan.expect.settle)}, ${SETTLE_DEPTH})
-    assert way is not None, ${JSON.stringify(settleFailure(plan))}
+    values = resting_values(CONFIG, ${JSON.stringify(settle.key)}, ${JSON.stringify(settle.initial)}, ${JSON.stringify(plan.expect.settle)})
+    way = way_out(cls, PREFIX, ${JSON.stringify(plan.field)}, values, ${SETTLE_DEPTH})
+    assert way is not None, "no call of up to ${SETTLE_DEPTH} methods brings ${plan.field} back to " + ", ".join(f"'{v}'" for v in values)
 `;
 }
 

@@ -368,12 +368,18 @@ function parameterList(text: string, line: number): string | undefined {
 }
 
 /**
+ * `override` among the modifiers that open a declaration (after annotations and other modifiers, before
+ * the name), so that a parameter, comment or string holding the word does not count.
+ */
+const OVERRIDE_MODIFIER = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|open|final|abstract|static|async|suspend|inline|operator|infix|external|tailrec|virtual|sealed|new|unsafe|extern|readonly|fileprivate|dynamic)\s+)*override\s/;
+
+/**
  * The function overrides an inherited one (`override` in Kotlin, C#, Swift and TypeScript, `@Override`
  * in Java, `@override` in Python): its parameters are the base type's, not its own choice.
  */
 function overrides(text: string, line: number): boolean {
     const lines = text.split('\n');
-    if (/\boverride\b/.test(lines[line - 1] ?? '')) return true;
+    if (OVERRIDE_MODIFIER.test(lines[line - 1] ?? '')) return true;
     for (let l = line - 2; l >= 0 && /^\s*@/.test(lines[l]); l--) if (/^\s*@(?:Override|override|typing\.override)\b/.test(lines[l])) return true;
     return false;
 }

@@ -179,10 +179,9 @@ export function packageRoots(facts: Facts): PackageRoots {
         if (existsSync(pkg)) {
             roots.push(dir);
             const json = readPackageJson(pkg);
-            const main = json?.types ?? json?.main;
-            const source = main ? main.replace(/^\.\//, '').replace(/^(out|dist|build|lib)\//, 'src/').replace(/\.d\.ts$|\.js$/, '.ts') : 'src/index.ts';
-            if (json && facts.files.includes(`${dir}/${source}`)) entries.set(dir, `${dir}/${source}`);
-            if (json?.name) names.set(json.name, dir);
+            const entry = json ? entryModule(dir, json, facts.files) : undefined;
+            if (entry) entries.set(dir, entry);
+            if (typeof json?.name === 'string') names.set(json.name, dir);
         } else if (existsSync(join(facts.root, dir, '__init__.py')) && !existsSync(join(facts.root, dirname(dir), '__init__.py'))) {
             roots.push(dir);
             entries.set(dir, `${dir}/__init__.py`);
@@ -203,12 +202,27 @@ function folders(files: string[]): Set<string> {
     return dirs;
 }
 
-function readPackageJson(path: string): { name?: string; main?: string; types?: string } | undefined {
+/** The fields of a package.json read here, as found: any of them may hold something other than a string. */
+type PackageJson = { name?: unknown; main?: unknown; types?: unknown };
+
+function readPackageJson(path: string): PackageJson | undefined {
     try {
-        return JSON.parse(readFileSync(path, 'utf8')) as { name?: string; main?: string; types?: string };
+        const json: unknown = JSON.parse(readFileSync(path, 'utf8'));
+        return json && typeof json === 'object' ? (json as PackageJson) : undefined;
     } catch {
         return undefined; // unreadable package.json: no entry
     }
+}
+
+/**
+ * The entry module of a package among the files analysed: `types`, then `main`, each as declared
+ * (a JavaScript package), then mapped from compiled output to its source (out/index.js -> src/index.ts);
+ * without either, src/index.ts. Values that are not strings are ignored.
+ */
+function entryModule(dir: string, json: PackageJson, files: string[]): string | undefined {
+    const declared = [json.types, json.main].filter((v): v is string => typeof v === 'string' && v.length > 0).map(v => v.replace(/^\.\//, ''));
+    const candidates = declared.length ? declared.flatMap(v => [v, v.replace(/^(out|dist|build|lib)\//, 'src/').replace(/\.d\.ts$|\.js$/, '.ts')]) : ['src/index.ts'];
+    return candidates.map(c => `${dir}/${c}`).find(c => files.includes(c));
 }
 
 /** Package -> package imports (`from\0to`), by resolved file or by package name. */
