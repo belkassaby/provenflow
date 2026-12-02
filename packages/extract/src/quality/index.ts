@@ -3,6 +3,7 @@
  * smells (practices.ts), dependencies that exist, and test coverage, with the measures that `pflow compare` puts side by side for two
  * versions of a code base. Test files and generated files are left out of these checks.
  */
+import { packageRoots } from '../architecture.js';
 import { DEFAULT_COMPLEXITY, limitsFor, type ProvenflowConfig } from '../config.js';
 import type { Facts, FunctionFact, Language } from '../ir.js';
 import type { Finding } from '../models.js';
@@ -109,7 +110,8 @@ export function analyseQuality(facts: Facts, config: ProvenflowConfig, read: (fi
     // Duplication
     const dup = config.duplication === false ? undefined : config.duplication ?? {};
     const duplicationSources = [...tokens].filter(([f]) => dup?.tests || !isTest(f)).map(([file, toks]) => ({ file, tokens: toks }));
-    const duplication = dup ? analyseDuplication(duplicationSources, functions, config.layers, dup) : undefined;
+    const boundaries = { layers: config.layers, packages: config.packageEntries !== false ? packageRoots(facts) : undefined };
+    const duplication = dup ? analyseDuplication(duplicationSources, functions, boundaries, dup) : undefined;
     if (duplication) findings.push(...duplication.findings);
 
     // Complexity

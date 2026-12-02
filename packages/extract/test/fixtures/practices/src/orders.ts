@@ -50,3 +50,13 @@ export function sessionExpired(started: number, now: number): boolean {
     const limit = 1800000;
     return now - started > limit || now - started > 86400;
 }
+
+abstract class Widget {
+    abstract paint(selected: boolean): string;
+}
+
+export class Badge extends Widget {
+    override paint(selected: boolean): string {
+        return selected ? '[x]' : '[ ]';
+    }
+}

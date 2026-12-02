@@ -88,3 +88,62 @@ def read(o, field):
     v = getattr(o, field, None)
     return v.name if isinstance(v, enum.Enum) else v
 `;
+
+/**
+ * TypeScript/JavaScript, for "can always settle": after the counterexample, the shortest calls that
+ * bring the field back to a resting value. The candidates are read from the class when the test runs,
+ * so a way out added by the fix is found; each sequence runs on a new instance.
+ */
+export const TS_SETTLE_HARNESS = `/** Every method of a class and of the classes it extends. */
+function methodsOf(C: any): string[] {
+    const names = new Set<string>();
+    for (let p = C.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+        for (const n of Object.getOwnPropertyNames(p)) if (n !== 'constructor' && typeof Object.getOwnPropertyDescriptor(p, n)?.value === 'function') names.add(n);
+    }
+    return [...names];
+}
+/** The calls (at most \`depth\`, at most \`budget\` tries) that bring \`field\` back to one of \`values\` after \`prefix\`. */
+async function wayOut(C: any, prefix: string[], field: string, values: string[], depth: number, budget = 300): Promise<string[] | undefined> {
+    const methods = methodsOf(C);
+    let frontier: string[][] = [[]];
+    for (let d = 1; d <= depth; d++) {
+        frontier = frontier.flatMap(tail => methods.map(m => [...tail, m]));
+        for (const tail of frontier) {
+            if (budget-- <= 0) return undefined;
+            const o: any = create(C);
+            try {
+                for (const m of [...prefix, ...tail]) await call(o, m);
+            } catch {
+                continue;
+            }
+            if (values.includes(String(read(o, field)))) return tail;
+        }
+    }
+    return undefined;
+}
+`;
+
+/** Python, for "can always settle" (as TS_SETTLE_HARNESS). */
+export const PY_SETTLE_HARNESS = `def methods_of(cls):
+    return [n for n, _ in inspect.getmembers(cls, inspect.isfunction) if not n.startswith("_")]
+
+
+def way_out(cls, prefix, field, values, depth, budget=300):
+    methods = methods_of(cls)
+    frontier = [[]]
+    for _ in range(depth):
+        frontier = [tail + [m] for tail in frontier for m in methods]
+        for tail in frontier:
+            budget -= 1
+            if budget < 0:
+                return None
+            o = create(cls)
+            try:
+                for m in prefix + tail:
+                    call(o, m)
+            except Exception:
+                continue
+            if str(read(o, field)) in values:
+                return tail
+    return None
+`;

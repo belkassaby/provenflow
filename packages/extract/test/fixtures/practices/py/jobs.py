@@ -15,3 +15,9 @@ def run(job, dry_run: bool):
     if dry_run:
         return None
     return job
+
+
+class QuietJob(Job):
+    @override
+    def report(self, verbose: bool):
+        return None

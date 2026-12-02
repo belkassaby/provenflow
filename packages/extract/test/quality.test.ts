@@ -84,6 +84,34 @@ describe('duplication', () => {
         expect(findClones([{ file: 'a.ts', tokens: tokenize(table, 'a.ts') }, { file: 'b.ts', tokens: tokenize(table.replace('rows', 'cols'), 'b.ts') }], 100, 10)).toHaveLength(1);
         expect(findClones([{ file: 'a.ts', tokens: tokenize(table, 'a.ts') }], 100, 10)).toHaveLength(0);
     });
+
+    it('reports a copy of code inside another package as copied internals, and a copy of its entry module as a clone', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'pflow-internals-'));
+        try {
+            const write = (file: string, text: string) => {
+                execFileSync('mkdir', ['-p', join(root, file, '..')]);
+                writeFileSync(join(root, file), text);
+            };
+            for (const name of ['core', 'web']) write(`packages/${name}/package.json`, JSON.stringify({ name, main: 'out/index.js', types: 'out/index.d.ts' }));
+            write('packages/core/src/index.ts', `export { other } from './rates.js';\n${block('exported')}\n`);
+            write('packages/core/src/rates.ts', `export ${block('weigh')}\nexport function other() { return 1; }\n`);
+            write('packages/web/src/index.ts', `import { other } from 'core';\nexport ${block('sumUp').replace(/total/g, 'sum')}\nexport const one = other();\n`);
+            write('packages/web/src/page.ts', `export ${block('fromEntry').replace(/rate/g, 'factor')}\n`);
+            const result = await extractProject(root, { ...quick, config: { duplication: { minTokens: 100, minLines: 10 } } });
+            const internals = result.findings.filter(f => f.rule === 'copied-internals');
+            expect(internals.map(f => [f.loc.file, f.related?.[0].file])).toEqual([['packages/web/src/index.ts', 'packages/core/src/rates.ts']]);
+            expect(internals[0].message).toMatch(/inside packages\/core .*entry module packages\/core\/src\/index.ts/);
+            expect(internals[0].fix).toMatch(/Export it from packages\/core\/src\/index.ts/);
+            expect(internals[0].practice).toBe('dry');
+            const clones = result.findings.filter(f => f.rule === 'duplicated-code');
+            expect(clones.some(f => [f.loc.file, f.related?.[0].file].includes('packages/core/src/index.ts'))).toBe(true);
+            expect(clones.every(f => !/Export it from/.test(f.fix ?? ''))).toBe(true);
+            const without = await extractProject(root, { ...quick, config: { packageEntries: false, duplication: { minTokens: 100, minLines: 10 } } });
+            expect(without.findings.filter(f => f.rule === 'copied-internals')).toEqual([]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
 });
 
 describe('Cognitive Complexity (whitepaper examples)', () => {

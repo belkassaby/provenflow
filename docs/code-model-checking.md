@@ -483,8 +483,16 @@ The test fails while the bug is there and passes once it is fixed, so it can be 
 project's tests (TypeScript and JavaScript as vitest, Python as pytest) to keep the bug from coming
 back. Its header has the counterexample, the property, the replay's verdict and the fix.
 
-Properties such as `cannot-settle` (`AG EF`) are broken by the missing way out, not by reaching the
-state, so they stay **skeletons**: the steps to replay, to finish by hand. report.md marks them.
+A `cannot-settle` property (`AG EF`) is broken by the missing way out, not by reaching the state.
+Its test makes the calls of the counterexample, then looks for calls of up to 2 of the class's
+methods that bring the field back to one of its resting values, each sequence on a new instance (at
+most 300 tries). The methods are read from the class when the test runs, so the `reset()` or
+`cancel()` a fix adds is found: the test fails while there is no way out and passes once there is.
+Because it calls every method of the class with stand-in arguments, read it before moving it among
+the project's tests.
+
+Counterexamples that cannot be driven this way (no class owns the state, a call the replay cannot
+make) stay **skeletons**: the steps to replay, to finish by hand. report.md marks them.
 
 ### How often counterexamples are real: `pflow bench`
 
@@ -523,9 +531,12 @@ linter ([coding-standards.md](coding-standards.md)). Test files and generated fi
 | --- | --- | --- |
 | `duplicated-code` | warning | The same token sequence in two places, with identifiers and numbers normalised (copies that differ only in names: Type-1 and Type-2 clones). Windows of tokens are hashed (Rabin-Karp) and grown to the largest match, as PMD CPD and jscpd do. Default: 100 tokens over 10 lines (SonarQube's thresholds). Strings stay as written, so lines that differ only in their text (messages, tables) are not copies; a run that only repeats a short pattern is not reported. |
 | `similar-function` | warning | Two functions sharing 80% or more of their tokens (SourcererCC's measure, Type-3): the usual sign of a helper written again instead of reused, which coding agents do almost twice as often as people (MSR 2026). |
+| `copied-internals` | warning | A clone (as `duplicated-code`) whose original lies inside another package, in a file other than the package's entry module (the `main` or `types` of its package.json, or the top-level `__init__.py`). The copy goes around the package's facade, often because what it needed is not exported, so the package can change or fix its own code without knowing about the copy. Reported instead of `duplicated-code` for that clone. Off with `"packageEntries": false`. |
 
 Each finding names the other copy and how to reuse it. When the layer rules do not allow importing
-it, the fix says to move the shared code to a layer both may import.
+it, the fix says to move the shared code to a layer both may import. When the other copy is inside
+another package, the fix says to export it from that package's entry module and import it from
+there.
 
 ```json
 "duplication": { "minTokens": 100, "minLines": 10, "similarity": 0.8, "minFunctionTokens": 50, "tests": false }

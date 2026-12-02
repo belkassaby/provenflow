@@ -224,14 +224,6 @@
       "message": "option takes the boolean flags `value`, `defaultOn`: a call like option(…, true) does not say what true means, and the function does two things."
     },
     {
-      "rule": "cognitive-complexity",
-      "subject": "packageRoots",
-      "file": "packages/extract/src/architecture.ts",
-      "count": 1,
-      "measure": 18,
-      "message": "packageRoots has a Cognitive Complexity of 18 (limit 15; cyclomatic 12, nesting 3): it is hard to read and to test."
-    },
-    {
       "rule": "flag-argument",
       "subject": "change",
       "file": "packages/extract/src/compare.ts",

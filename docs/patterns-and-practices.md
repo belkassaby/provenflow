@@ -14,7 +14,7 @@ What `pflow extract` and the editor's Code base review check, entry by entry. Se
 | [State](#state) | pattern | `unreachable-state` | on |
 | [Command](#command) | pattern | `command-missing-undo` | on |
 | [Facade](#facade) | pattern | `facade-bypassed` | on |
-| [DRY: Don't Repeat Yourself](#dry-dont-repeat-yourself) | principle | `duplicated-code`, `similar-function` | on |
+| [DRY: Don't Repeat Yourself](#dry-dont-repeat-yourself) | principle | `duplicated-code`, `similar-function`, `copied-internals` | on |
 | [Orthogonality](#orthogonality) | principle | `layer-violation`, `layer-cycle` | on |
 | [Law of Demeter](#law-of-demeter) | principle | `train-wreck` | on |
 | [Tell, Don't Ask](#tell-dont-ask) | principle | `oop-mutates-foreign-object` | on |
@@ -434,9 +434,9 @@ const cartTotal = total;
 const invoiceTotal = total;
 ```
 
-**What ProvenFlow checks.** Finds copied blocks (exact and renamed, 100 tokens or more) and functions that are about 80% alike, and says which copy to reuse. The MCP tool find_existing_code lets an agent look before it writes. Rules: `duplicated-code`, `similar-function`.
+**What ProvenFlow checks.** Finds copied blocks (exact and renamed, 100 tokens or more) and functions that are about 80% alike, and says which copy to reuse. A block copied from inside another package, rather than imported from its entry module, is reported as a copy of its internals, with the export to add. The MCP tool find_existing_code lets an agent look before it writes. Rules: `duplicated-code`, `similar-function`, `copied-internals`.
 
-**Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 9: DRY—The Evils of Duplication. Related: [Orthogonality](#orthogonality).
+**Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 9: DRY—The Evils of Duplication. Related: [Orthogonality](#orthogonality), [Facade](#facade).
 
 ### Orthogonality
 
