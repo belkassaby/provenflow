@@ -297,8 +297,8 @@ Commercial users need to know exactly what that fallback covers.
 
 ## 6. Roadmap
 
-Ordered by dependency and value. "Reuses" names what already existed; "Status" is the state on 14
-November 2026.
+Ordered by dependency and value. "Reuses" names what already existed; "Status" is the state on 2
+December 2026.
 
 | # | Phase | Item | Reuses | Status |
 | --- | --- | --- | --- | --- |
@@ -308,10 +308,10 @@ November 2026.
 | 4 | Quality | Clone detection: hashed token windows with names and numbers normalised (Type-1/2), 100 tokens over 10 lines | the front ends | done (`quality/duplication.ts`) |
 | 5 | Quality | "An existing helper already does this": token-bag overlap between functions (Type-3), naming the existing one and whether the layer rules allow importing it | layer rules | done (`similar-function`; `find_existing_code` for agents) |
 | 6 | Quality | Cognitive Complexity and nesting per function, in every front end; findings on functions a change makes worse | `paradigm.ts` limits | done |
-| 7 | Quality | Clones of a module's internals outside it | facades | partly: a clone's fix says to move the code to a layer both may import; no separate rule |
+| 7 | Quality | Clones of a module's internals outside it | facades | done (`copied-internals`: the package that imports the other did the copying; the fix names the entry module to export from) |
 | 8 | Tests | Note when changed source has no changed or covering test | `ModuleFact.isTest` | done (`change-without-test`) |
 | 9 | Tests | Read LCOV/Cobertura/JaCoCo; uncovered changed lines | changed lines | done (`uncovered-change`, `untested-complex-function`) |
-| 10 | Tests | Write confirmed replays as runnable regression tests | `replay.ts` | done for leaks, lost writes and "never reaches" properties (`scenarios.ts`); "can settle" properties stay skeletons |
+| 10 | Tests | Write confirmed replays as runnable regression tests | `replay.ts` | done for leaks, lost writes, "never reaches" and "can settle" properties (`scenarios.ts`; for "can settle", the test looks for a way out among the class's methods) |
 | 11 | Tests | Diff-scoped mutation testing | `buildcheck.ts`, workspaces | done (`pflow mutate`, `--mutate`) |
 | 12 | Agents | MCP server; Claude Code hook and `copilot-setup-steps` recipes; AGENTS.md section | `single-change.ts` | done (`pflow mcp`, `pflow hook`, `examples/ci/`) |
 | 13 | Conventions | `pflow init`: config proposed with evidence | paradigm profile, pattern confidence | done |

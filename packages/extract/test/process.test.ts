@@ -25,7 +25,7 @@ describe('run', () => {
             setInterval(() => {}, 1000);
         `;
         const started = Date.now();
-        const r = await run(process.execPath, ['-e', script], { cwd: process.cwd(), timeoutMs: 1_000 });
+        const r = await run(process.execPath, ['-e', script], { cwd: process.cwd(), timeoutMs: 3_000 });
         expect(r.timedOut).toBe(true);
         expect(Date.now() - started).toBeLessThan(8_000);
         const grandchild = Number(/GRANDCHILD (\d+)/.exec(r.stdout)?.[1]);

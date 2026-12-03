@@ -88,3 +88,108 @@ def read(o, field):
     v = getattr(o, field, None)
     return v.name if isinstance(v, enum.Enum) else v
 `;
+
+/**
+ * TypeScript/JavaScript, for "can always settle": after the counterexample, the shortest calls (none
+ * at all first) that bring the field back to a resting value, each sequence on a new instance. The
+ * candidates are read when the test runs, so a way out added by the fix is found: the methods of the
+ * class and of the classes it extends, and functions set on an instance (arrow-function fields), less
+ * those the source declares private or protected (TypeScript erases both, and callers cannot use
+ * them). The resting values follow the terminal states provenflow.config.json declares then.
+ * The test file imports readFileSync from node:fs.
+ */
+export const TS_SETTLE_HARNESS = `/** Names the source declares private or protected. */
+function hiddenIn(source: string): string[] {
+    return [...source.matchAll(/\\b(?:private|protected)\\s+(?:(?:static|async|readonly|override)\\s+)*(\\w+)\\s*[(=<]/g)].map(m => m[1]);
+}
+/** The methods callers can use. */
+function methodsOf(C: any, hidden: string[]): string[] {
+    const names = new Set<string>();
+    for (let p = C.prototype; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+        for (const n of Object.getOwnPropertyNames(p)) if (n !== 'constructor' && typeof Object.getOwnPropertyDescriptor(p, n)?.value === 'function') names.add(n);
+    }
+    const o: any = create(C);
+    for (const n of Object.keys(o)) if (typeof o[n] === 'function') names.add(n);
+    return [...names].filter(n => !hidden.includes(n));
+}
+/** Sequences of length methods, made one at a time. */
+function* sequences(methods: string[], length: number): Generator<string[]> {
+    if (length === 0) {
+        yield [];
+        return;
+    }
+    for (const head of sequences(methods, length - 1)) for (const m of methods) yield [...head, m];
+}
+/** The terminal states declared for the machine when the test runs, with its initial ones; else those of the analysis. */
+function restingValues(config: URL, key: string, initial: string[], analysed: string[]): string[] {
+    try {
+        const terminal = JSON.parse(readFileSync(config, 'utf8'))?.machines?.[key]?.terminal;
+        if (Array.isArray(terminal)) return [...terminal.map(String), ...initial];
+    } catch {
+        // no readable config: the values of the analysis
+    }
+    return analysed;
+}
+/** The shortest calls (at most depth, at most budget tries) that bring field back to one of values after prefix. */
+async function wayOut(C: any, prefix: string[], field: string, values: string[], depth: number, hidden: string[], budget = 300): Promise<string[] | undefined> {
+    const methods = methodsOf(C, hidden);
+    for (let length = 0; length <= depth; length++) {
+        for (const tail of sequences(methods, length)) {
+            if (budget-- <= 0) return undefined;
+            const o: any = create(C);
+            try {
+                for (const m of [...prefix, ...tail]) await call(o, m);
+            } catch {
+                continue;
+            }
+            if (values.includes(String(read(o, field)))) return tail;
+        }
+    }
+    return undefined;
+}
+`;
+
+/** Python, for "can always settle" (as TS_SETTLE_HARNESS; private methods are those named with a leading underscore). */
+export const PY_SETTLE_HARNESS = `import json
+from pathlib import Path
+
+
+def methods_of(cls):
+    names = [n for n, _ in inspect.getmembers(cls, inspect.isfunction) if not n.startswith("_")]
+    return names + [n for n, v in vars(create(cls)).items() if callable(v) and not n.startswith("_") and n not in names]
+
+
+def sequences(methods, length):
+    if length == 0:
+        yield []
+        return
+    for head in sequences(methods, length - 1):
+        for m in methods:
+            yield head + [m]
+
+
+def resting_values(config, key, initial, analysed):
+    try:
+        terminal = json.loads(Path(config).read_text())["machines"][key]["terminal"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return analysed
+    return [str(t) for t in terminal] + initial if isinstance(terminal, list) else analysed
+
+
+def way_out(cls, prefix, field, values, depth, budget=300):
+    methods = methods_of(cls)
+    for length in range(depth + 1):
+        for tail in sequences(methods, length):
+            budget -= 1
+            if budget < 0:
+                return None
+            o = create(cls)
+            try:
+                for m in prefix + tail:
+                    call(o, m)
+            except Exception:
+                continue
+            if str(read(o, field)) in values:
+                return tail
+    return None
+`;

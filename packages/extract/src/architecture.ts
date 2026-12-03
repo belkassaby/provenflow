@@ -111,7 +111,7 @@ function layerViolations(edges: Edge[], layers: Map<string, LayerConfig>): Findi
 }
 
 /** Facades: other packages are used through their entry module. */
-function facadeBypasses(facts: Facts, layerOf: Map<string, string>, packages: ReturnType<typeof packageRoots>): Finding[] {
+function facadeBypasses(facts: Facts, layerOf: Map<string, string>, packages: PackageRoots): Finding[] {
     return facts.modules.flatMap(m =>
         m.imports.flatMap(imp => {
             const target = imp.resolved ? (sourceOf(imp.resolved, layerOf) ?? imp.resolved) : undefined;
@@ -159,38 +159,87 @@ function sameModule(a: string, b: string): boolean {
     return strip(a) === strip(b);
 }
 
-/** Package folders (with a package.json or pyproject.toml) and their entry module. */
-function packageRoots(facts: Facts): { entries: Map<string, string>; of: (file: string) => string | undefined } {
+/** Package folders of a code base and the entry module (facade) of each. */
+export interface PackageRoots {
+    /** Package folder -> its entry module. */
+    entries: Map<string, string>;
+    /** The innermost package folder holding a file. */
+    of: (file: string) => string | undefined;
+    /** Whether a file of package `from` imports package `to` (tests left out). */
+    uses: (from: string, to: string) => boolean;
+}
+
+/** Package folders (with a package.json, or a top-level __init__.py) and their entry module. */
+export function packageRoots(facts: Facts): PackageRoots {
     const entries = new Map<string, string>();
-    const dirs = new Set<string>();
-    for (const f of facts.files) {
-        let dir = dirname(f);
-        while (dir && dir !== '.') {
-            dirs.add(dir);
-            dir = dirname(dir);
-        }
-    }
+    const names = new Map<string, string>();
     const roots: string[] = [];
-    for (const dir of dirs) {
+    for (const dir of folders(facts.files)) {
         const pkg = join(facts.root, dir, 'package.json');
         if (existsSync(pkg)) {
             roots.push(dir);
-            try {
-                const json = JSON.parse(readFileSync(pkg, 'utf8')) as { main?: string; types?: string };
-                const main = json.types ?? json.main;
-                const source = main ? main.replace(/^\.\//, '').replace(/^(out|dist|build|lib)\//, 'src/').replace(/\.d\.ts$|\.js$/, '.ts') : 'src/index.ts';
-                const entry = `${dir}/${source}`;
-                if (facts.files.includes(entry)) entries.set(dir, entry);
-            } catch {
-                // unreadable package.json: no entry
-            }
+            const json = readPackageJson(pkg);
+            const entry = json ? entryModule(dir, json, facts.files) : undefined;
+            if (entry) entries.set(dir, entry);
+            if (typeof json?.name === 'string') names.set(json.name, dir);
         } else if (existsSync(join(facts.root, dir, '__init__.py')) && !existsSync(join(facts.root, dirname(dir), '__init__.py'))) {
             roots.push(dir);
             entries.set(dir, `${dir}/__init__.py`);
         }
     }
     roots.sort((a, b) => b.length - a.length);
-    return { entries, of: file => roots.find(r => file.startsWith(`${r}/`)) };
+    const of = (file: string) => roots.find(r => file.startsWith(`${r}/`));
+    const used = packageImports(facts, of, names);
+    return { entries, of, uses: (from, to) => used.has(`${from}\0${to}`) };
+}
+
+/** Every folder holding a file, at any depth. */
+function folders(files: string[]): Set<string> {
+    const dirs = new Set<string>();
+    for (const f of files) {
+        for (let dir = dirname(f); dir && dir !== '.'; dir = dirname(dir)) dirs.add(dir);
+    }
+    return dirs;
+}
+
+/** The fields of a package.json read here, as found: any of them may hold something other than a string. */
+type PackageJson = { name?: unknown; main?: unknown; types?: unknown };
+
+function readPackageJson(path: string): PackageJson | undefined {
+    try {
+        const json: unknown = JSON.parse(readFileSync(path, 'utf8'));
+        return json && typeof json === 'object' ? (json as PackageJson) : undefined;
+    } catch {
+        return undefined; // unreadable package.json: no entry
+    }
+}
+
+/**
+ * The entry module of a package among the files analysed: `types`, then `main`, each as declared
+ * (a JavaScript package), then mapped from compiled output to its source (out/index.js -> src/index.ts);
+ * without either, src/index.ts. Values that are not strings are ignored.
+ */
+function entryModule(dir: string, json: PackageJson, files: string[]): string | undefined {
+    const declared = [json.types, json.main].filter((v): v is string => typeof v === 'string' && v.length > 0).map(v => v.replace(/^\.\//, ''));
+    const candidates = declared.length ? declared.flatMap(v => [v, v.replace(/^(out|dist|build|lib)\//, 'src/').replace(/\.d\.ts$|\.js$/, '.ts')]) : ['src/index.ts'];
+    return candidates.map(c => `${dir}/${c}`).find(c => files.includes(c));
+}
+
+/** Package -> package imports (`from\0to`), by resolved file or by package name. */
+function packageImports(facts: Facts, of: (file: string) => string | undefined, names: Map<string, string>): Set<string> {
+    const known = new Map(facts.files.map(f => [f, f]));
+    const byName = (specifier: string) => names.get(specifier) ?? names.get(specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/'));
+    const used = new Set<string>();
+    for (const m of facts.modules) {
+        const from = of(m.file);
+        if (m.isTest || from === undefined) continue;
+        for (const imp of m.imports) {
+            const target = imp.resolved ? of(sourceOf(imp.resolved, known) ?? imp.resolved) : undefined;
+            const to = target ?? byName(imp.specifier);
+            if (to !== undefined && to !== from) used.add(`${from}\0${to}`);
+        }
+    }
+    return used;
 }
 
 /** Strongly connected components of the file import graph (value imports only). */

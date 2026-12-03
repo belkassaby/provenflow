@@ -84,7 +84,7 @@ describe('practice checks on the code', () => {
     });
 
     it('finds boolean flag parameters, not setters', () => {
-        expect(byRule(all, 'flag-argument').map(f => f.subject).sort()).toEqual(['render', 'run']);
+        expect(byRule(all, 'flag-argument').map(f => f.subject).sort()).toEqual(['draw', 'render', 'run']);
     });
 
     it('finds unnamed numbers, not those given a name', () => {

@@ -25,8 +25,11 @@ export interface ReplayPlan {
     field: string;
     /** Methods to call, in order; `start` starts an async method without waiting for it. */
     steps: Array<{ method: string; mode: 'call' | 'start' | 'finish' }>;
-    /** What proves the finding: the final value, or running timers. */
-    expect: { value?: string; lostValue?: string; timersAtLeast?: number };
+    /**
+     * What proves the finding: the final value, or running timers; for a regression test of "can
+     * always settle", the resting values the field must be able to get back to.
+     */
+    expect: { value?: string; lostValue?: string; timersAtLeast?: number; settle?: string[] };
 }
 
 const TS = /\.(ts|tsx|mts|cts|js|mjs)$/;

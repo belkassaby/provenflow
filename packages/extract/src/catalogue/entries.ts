@@ -241,10 +241,10 @@ export const PATTERNS_CATALOGUE: Practice[] = [
             before: `function cartTotal(items: Item[]) {\n    return items.reduce((sum, i) => sum + i.price * i.quantity * (1 + i.taxRate), 0);\n}\nfunction invoiceTotal(lines: Item[]) {\n    return lines.reduce((sum, l) => sum + l.price * l.quantity * (1 + l.taxRate), 0);\n}\n`,
             after: `export function total(items: Item[]) {\n    return items.reduce((sum, i) => sum + i.price * i.quantity * (1 + i.taxRate), 0);\n}\nconst cartTotal = total;\nconst invoiceTotal = total;\n`
         },
-        checks: 'Finds copied blocks (exact and renamed, 100 tokens or more) and functions that are about 80% alike, and says which copy to reuse. The MCP tool find_existing_code lets an agent look before it writes.',
-        rules: ['duplicated-code', 'similar-function'],
+        checks: 'Finds copied blocks (exact and renamed, 100 tokens or more) and functions that are about 80% alike, and says which copy to reuse. A block copied from inside another package, rather than imported from its entry module, is reported as a copy of its internals, with the export to add. The MCP tool find_existing_code lets an agent look before it writes.',
+        rules: ['duplicated-code', 'similar-function', 'copied-internals'],
         sources: [pragmatic('Topic 9: DRY—The Evils of Duplication')],
-        related: ['orthogonality'],
+        related: ['orthogonality', 'facade'],
         selected: true
     },
     {

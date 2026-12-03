@@ -5,7 +5,8 @@
  *  - empty-catch: an error caught and dropped (Topic 24, Dead Programs Tell No Lies);
  *  - commented-out-code: code left behind in comments (Topic 3, Software Entropy);
  *  - train-wreck: a chain reaching through several objects (Topic 28, Decoupling: the Law of Demeter);
- *  - flag-argument: a boolean parameter choosing what a function does (Fowler, FlagArgument);
+ *  - flag-argument: a boolean parameter choosing what a function does (Fowler, FlagArgument), except
+ *    in overrides, whose parameters the base type chose;
  *  - magic-number: a number in the logic with no name saying what it is.
  *
  * They are heuristics on tokens and lines, reported as notes, once per place. Each finding names its
@@ -366,8 +367,25 @@ function parameterList(text: string, line: number): string | undefined {
     return undefined;
 }
 
+/**
+ * `override` among the modifiers that open a declaration (after annotations and other modifiers, before
+ * the name), so that a parameter, comment or string holding the word does not count.
+ */
+const OVERRIDE_MODIFIER = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|open|final|abstract|static|async|suspend|inline|operator|infix|external|tailrec|virtual|sealed|new|unsafe|extern|readonly|fileprivate|dynamic)\s+)*override\s/;
+
+/**
+ * The function overrides an inherited one (`override` in Kotlin, C#, Swift and TypeScript, `@Override`
+ * in Java, `@override` in Python): its parameters are the base type's, not its own choice.
+ */
+function overrides(text: string, line: number): boolean {
+    const lines = text.split('\n');
+    if (OVERRIDE_MODIFIER.test(lines[line - 1] ?? '')) return true;
+    for (let l = line - 2; l >= 0 && /^\s*@/.test(lines[l]); l--) if (/^\s*@(?:Override|override|typing\.override)\b/.test(lines[l])) return true;
+    return false;
+}
+
 function flagArguments(fn: FunctionFact, text: string): Finding[] {
-    if (FLAG_EXEMPT.test(fn.name.charAt(0).toLowerCase() + fn.name.slice(1)) || fn.params === 0) return [];
+    if (FLAG_EXEMPT.test(fn.name.charAt(0).toLowerCase() + fn.name.slice(1)) || fn.params === 0 || overrides(text, fn.loc.line)) return [];
     const params = parameterList(text, fn.loc.line);
     if (!params) return [];
     const flags = [...new Set(FLAG_PARAMS.flatMap(p => [...params.matchAll(p)].map(m => m[1])))].filter(n => !['self', 'this'].includes(n));

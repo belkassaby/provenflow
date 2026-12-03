@@ -8,8 +8,12 @@
  * - **Similar functions** (`similar-function`): two functions whose bags of tokens overlap by 80% or
  *   more (SourcererCC's Type-3 measure). This is how a function re-implementing an existing helper
  *   shows, which agents do more than people (Huang et al., MSR 2026).
+ * - **Copied internals** (`copied-internals`): a clone whose original lies inside another package,
+ *   not in its entry module. The copy goes around the package's facade: the package can change or fix
+ *   its own code without knowing the copy exists.
  */
 import { DEFAULT_DUPLICATION, type DuplicationConfig, type LayerConfig } from '../config.js';
+import type { PackageRoots } from '../architecture.js';
 import type { FunctionFact, Location } from '../ir.js';
 import type { Finding } from '../models.js';
 import { matchesAny } from '../scan.js';
@@ -40,6 +44,13 @@ export interface DuplicationResult {
     /** Lines inside a clone, per file (both sides counted). */
     duplicatedLines: Map<string, Set<number>>;
     findings: Finding[];
+}
+
+/** What code may use: the layer rules, and the packages with their entry modules. */
+export interface Boundaries {
+    layers?: LayerConfig[];
+    /** Absent when the facades are not checked (`packageEntries: false`). */
+    packages?: PackageRoots;
 }
 
 const BASE = 1_000_003;
@@ -217,7 +228,7 @@ export function functionLabel(f: FunctionFact): string {
     return f.id.includes('#') ? f.id.slice(f.id.indexOf('#') + 1) : f.name;
 }
 
-export function analyseDuplication(sources: SourceTokens[], functions: FunctionFact[], layers: LayerConfig[] | undefined, settings: DuplicationConfig = {}): DuplicationResult {
+export function analyseDuplication(sources: SourceTokens[], functions: FunctionFact[], boundaries: Boundaries, settings: DuplicationConfig = {}): DuplicationResult {
     const s = { ...DEFAULT_DUPLICATION, ...settings };
     const clones = findClones(sources, s.minTokens, s.minLines);
     const byFile = new Map(sources.map(x => [x.file, x.tokens]));
@@ -231,39 +242,81 @@ export function analyseDuplication(sources: SourceTokens[], functions: FunctionF
     const inClone = (f: FunctionFact) => !!duplicatedLines.get(f.loc.file)?.has(f.loc.line) && !!duplicatedLines.get(f.loc.file)?.has(f.loc.line + f.lines - 1);
     const candidates = functions.filter(f => byFile.has(f.loc.file));
     const similar = similarFunctions(candidates, file => byFile.get(file), s.similarity, s.minFunctionTokens).filter(p => !(inClone(p.a) && inClone(p.b)));
-    const reuse = reuseAdvice(layers);
-    const findings = [...clones.map(c => cloneFinding(c, functions, reuse, s.minLines)), ...similar.map(p => similarFinding(p, reuse, s.similarity))];
+    const reuse = reuseAdvice(boundaries);
+    const findings = [...clones.map(c => cloneFinding(c, functions, reuse, s.minLines, boundaries.packages)), ...similar.map(p => similarFinding(p, reuse, s.similarity))];
     return { clones, similar, duplicatedLines, findings };
 }
 
 type Reuse = (from: string, to: string, name: string) => string;
 
-/** How to reuse code of another file: import it, unless the layer rules forbid it (then: move it to a shared layer). */
-function reuseAdvice(layers: LayerConfig[] | undefined): Reuse {
+/** A file inside another package than `from`, other than that package's entry module: the package and its entry. */
+export function internalOf(packages: PackageRoots | undefined, from: string, file: string): { root: string; entry: string } | undefined {
+    const root = packages?.of(file);
+    const entry = root === undefined ? undefined : packages!.entries.get(root);
+    if (root === undefined || entry === undefined || entry === file || packages!.of(from) === root) return undefined;
+    return { root, entry };
+}
+
+/**
+ * How to reuse code of another file: import it, unless the layer rules forbid it (then: move it to a
+ * shared layer); code inside another package is exported from its entry module and imported from there.
+ */
+function reuseAdvice({ layers, packages }: Boundaries): Reuse {
     const layerOf = (file: string) => layers?.find(l => matchesAny(file, l.paths));
     return (from, to, name) => {
         if (from === to) return `Keep one ${name} in ${to} and call it from both places.`;
         const a = layerOf(from);
         const b = layerOf(to);
         if (a && b && a.name !== b.name && !(a.mayImport ?? []).includes(b.name)) return `${from} is in layer ${a.name}, which may not import ${b.name}: move the shared code to a layer both may import, and use it from both places.`;
+        const internal = internalOf(packages, from, to);
+        if (internal) return `Export it from ${internal.entry}, the entry module of ${internal.root}, and import it from there instead of keeping a copy in ${from}.`;
         return `Import it from ${to} instead of keeping a copy in ${from} (or move the shared code to a module both use).`;
     };
 }
 
-function cloneFinding(c: Clone, functions: FunctionFact[], reuse: Reuse, minLines: number): Finding {
-    const inCopy = enclosing(functions, c.copy.file, c.copy.startLine);
-    const inOriginal = enclosing(functions, c.original.file, c.original.startLine);
+/**
+ * The copy and the original of a clone, and the package the original is inside of when it is not that
+ * package's entry module (the copy then goes around its facade).
+ */
+function sidesOf(c: Clone, packages: PackageRoots | undefined): { copy: Fragment; original: Fragment; internal?: { root: string; entry: string } } {
+    if (!packages || packages.of(c.copy.file) === packages.of(c.original.file)) return { copy: c.copy, original: c.original };
+    const [copy, original] = copiedFrom(c, packages);
+    return { copy, original, internal: internalOf(packages, copy.file, original.file) };
+}
+
+/**
+ * Which side of a clone between two packages was copied: the package that imports the other one did
+ * the copying; without an import either way, the side inside its package (not its entry module) is
+ * the original; failing both, the first occurrence.
+ */
+function copiedFrom(c: Clone, packages: PackageRoots): [Fragment, Fragment] {
+    const first = packages.of(c.original.file);
+    const second = packages.of(c.copy.file);
+    if (first !== undefined && second !== undefined && packages.uses(second, first) !== packages.uses(first, second)) {
+        return packages.uses(second, first) ? [c.copy, c.original] : [c.original, c.copy];
+    }
+    const reversed = !internalOf(packages, c.copy.file, c.original.file) && !!internalOf(packages, c.original.file, c.copy.file);
+    return reversed ? [c.original, c.copy] : [c.copy, c.original];
+}
+
+function cloneFinding(c: Clone, functions: FunctionFact[], reuse: Reuse, minLines: number, packages: PackageRoots | undefined): Finding {
+    const { copy, original, internal } = sidesOf(c, packages);
+    const inCopy = enclosing(functions, copy.file, copy.startLine);
+    const inOriginal = enclosing(functions, original.file, original.startLine);
     const where = (fr: Fragment, fn: FunctionFact | undefined) => `${fr.file}:${fr.startLine}-${fr.endLine}${fn ? ` (${functionLabel(fn)})` : ''}`;
+    const size = `${c.lines} lines (${c.tokens} tokens) at ${where(copy, inCopy)}`;
     return {
-        rule: 'duplicated-code',
+        rule: internal ? 'copied-internals' : 'duplicated-code',
         category: 'duplication',
         severity: 'warning',
-        subject: `${inCopy ? functionLabel(inCopy) : c.copy.file} = ${inOriginal ? functionLabel(inOriginal) : c.original.file}`,
-        message: `${c.lines} lines (${c.tokens} tokens) at ${where(c.copy, inCopy)} repeat ${where(c.original, inOriginal)}${c.copy.file === c.original.file ? '' : ` in ${c.original.file}`}, apart from names and values. A fix made in one copy will be missing from the other.`,
-        fix: `Extract the repeated lines into one function (parameterised by what differs) and call it from both places. ${reuse(c.copy.file, c.original.file, 'function')}`,
-        loc: { file: c.copy.file, line: c.copy.startLine },
-        endLine: c.copy.endLine,
-        related: [{ file: c.original.file, line: c.original.startLine }],
+        subject: `${inCopy ? functionLabel(inCopy) : copy.file} = ${inOriginal ? functionLabel(inOriginal) : original.file}`,
+        message: internal
+            ? `${size} copy code inside ${internal.root} (${where(original, inOriginal)}), apart from names and values, going around its entry module ${internal.entry}. ${internal.root} can change or fix its own code without knowing about the copy.`
+            : `${size} repeat ${where(original, inOriginal)}${copy.file === original.file ? '' : ` in ${original.file}`}, apart from names and values. A fix made in one copy will be missing from the other.`,
+        fix: `${internal ? 'Remove the copy and use the original' : 'Extract the repeated lines into one function (parameterised by what differs) and call it from both places'}. ${reuse(copy.file, original.file, 'function')}`,
+        loc: { file: copy.file, line: copy.startLine },
+        endLine: copy.endLine,
+        related: [{ file: original.file, line: original.startLine }],
         source: 'analysis',
         measure: { name: 'duplicated lines', value: c.lines, limit: minLines }
     };
