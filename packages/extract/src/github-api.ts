@@ -12,9 +12,47 @@ export interface GithubTarget {
 export const marker = (key: string) => `<!-- provenflow:${key.replace(/--/g, '- -')} -->`;
 export const MARKER = /<!-- provenflow:(.+?) -->/;
 
-/** The finding key (rule|subject|file), or `summary`/`fixed`, of a ProvenFlow comment; undefined for other comments. */
+/**
+ * The comment key of a ProvenFlow comment: the finding key (rule|subject|file), with `#2`, `#3`... for
+ * the later findings of the same key (see commentKeys); or `summary`/`fixed`; undefined for other comments.
+ */
 export function commentKey(body: string): string | undefined {
     return MARKER.exec(body)?.[1].replace(/- -/g, '--');
+}
+
+/** The finding key of a comment key: without the occurrence number. */
+export function findingKeyOfComment(key: string): string {
+    return key.replace(/#\d+$/, '');
+}
+
+/** A ProvenFlow comment (or thread) of a pull request: its key, the line it is on, and its order of posting. */
+export interface KeyedComment<T> {
+    key: string;
+    line: number;
+    order: number;
+    item: T;
+}
+
+/**
+ * The comments by key, each under one of its own. Versions before the occurrence numbers gave several
+ * findings of one rule, subject and file the same plain key: the second, third... comment with a key
+ * (in line order, as commentKeys numbers the findings) takes the next free `#2`, `#3`..., so that each
+ * is matched to a finding, and answered as fixed, on its own.
+ */
+export function byCommentKey<T>(comments: Array<KeyedComment<T>>): Map<string, T> {
+    const keyed = new Map<string, T>();
+    const repeated: Array<KeyedComment<T>> = [];
+    for (const c of [...comments].sort((a, b) => a.line - b.line || a.order - b.order)) {
+        if (keyed.has(c.key)) repeated.push(c);
+        else keyed.set(c.key, c.item);
+    }
+    for (const c of repeated) {
+        const base = findingKeyOfComment(c.key);
+        let n = 2;
+        while (keyed.has(`${base}#${n}`)) n++;
+        keyed.set(`${base}#${n}`, c.item);
+    }
+    return keyed;
 }
 
 /** Hidden next to the marker: the ProvenFlow version that made the finding, so answers can be weighed per version. */

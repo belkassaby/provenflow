@@ -7,7 +7,7 @@ import { ChangeChecker, detectChecks } from '../src/buildcheck.js';
 import { extractProject, parseCbmcJson, parseEsbmc, parseKani, sarifToFindings, type Finding } from '../src/index.js';
 import { declaredInCode, gradePatternFindings } from '../src/patterns.js';
 import { emptyFacts } from '../src/ir.js';
-import { annotations, checkPayload, onChanged, parseUnifiedDiff, publishReview, reviewComments, type ReviewPayload } from '../src/review.js';
+import { annotations, checkPayload, commentKeys, onChanged, parseUnifiedDiff, publishReview, reviewComments, type ReviewPayload } from '../src/review.js';
 import { findTool } from '../src/tools/process.js';
 import { cleanStaleWorkspaces, materialize } from '../src/tools/workspace.js';
 import { lstatSync, mkdirSync, readFileSync, utimesSync } from 'node:fs';
@@ -197,7 +197,7 @@ describe('pull request review', () => {
 
     /** A fake GitHub: pull request comments, issue comments, reviews and replies, kept in memory. */
     function fakeGithub(head = 'abc') {
-        const inline: Array<{ id: number; body: string; in_reply_to_id?: number; path?: string }> = [];
+        const inline: Array<{ id: number; body: string; in_reply_to_id?: number; path?: string; line?: number }> = [];
         const issue: Array<{ id: number; body: string }> = [];
         const calls: string[] = [];
         let next = 1;
@@ -211,7 +211,7 @@ describe('pull request review', () => {
             if (method === 'GET' && path === '/repos/o/r/issues/7/comments') return json(issue);
             if (method === 'GET' && path === '/repos/o/r/pulls/7') return json({ head: { sha: head } });
             if (method === 'POST' && path === '/repos/o/r/pulls/7/reviews') {
-                for (const c of body.comments) inline.push({ id: next++, body: c.body, path: c.path });
+                for (const c of body.comments) inline.push({ id: next++, body: c.body, path: c.path, line: c.line });
                 return json({ html_url: 'https://github.com/o/r/pull/7#review' });
             }
             const reply = /^\/repos\/o\/r\/pulls\/7\/comments\/(\d+)\/replies$/.exec(path);
@@ -251,6 +251,56 @@ describe('pull request review', () => {
         expect(await publishReview(target, payload([inj], 'f01'), gh.fetchImpl)).toMatchObject({ fixed: 0 });
         expect(gh.inline.filter(c => c.in_reply_to_id).map(c => c.body.split('\n')[0])).toEqual(['✓ No longer reported at f00.']);
         expect(gh.issue[0].body).toContain('0 new, 1 already reported, 0 no longer reported');
+    });
+
+    it('follows each of several findings of one rule, subject and file on its own comment', async () => {
+        const gh = fakeGithub();
+        const target = { token: 't', repository: 'o/r', pull: 7, commit: 'abc' };
+        const secret = (line: number) => finding(line, { rule: 'semgrep:js-hardcoded-secret', subject: 'CWE-798' });
+        const payload = (findings: Finding[], commit: string): ReviewPayload => {
+            const keys = commentKeys(findings);
+            return { repository: 'o/r', pull: 7, commit, summary: '### ProvenFlow review', comments: reviewComments(findings, changed, () => undefined, keys), keys: [...keys.values()] };
+        };
+        expect(await publishReview(target, payload([secret(11), secret(4), secret(5)], 'abc'), gh.fetchImpl)).toMatchObject({ posted: 3 });
+        // Numbered in line order; the first keeps the plain key that comments of earlier versions carry.
+        expect(gh.inline.map(c => /provenflow:(\S+) -->/.exec(c.body)?.[1])).toEqual(['semgrep:js-hardcoded-secret|CWE-798|src/a.ts#3', 'semgrep:js-hardcoded-secret|CWE-798|src/a.ts', 'semgrep:js-hardcoded-secret|CWE-798|src/a.ts#2']);
+        // The same findings again: nothing new.
+        expect(await publishReview(target, payload([secret(4), secret(5), secret(11)], 'def'), gh.fetchImpl)).toMatchObject({ posted: 0, alreadyReported: 3, fixed: 0 });
+        // One of them gone: one reply; then all gone: a reply under each of the other two.
+        expect(await publishReview(target, payload([secret(4), secret(5)], 'f00'), gh.fetchImpl)).toMatchObject({ fixed: 1 });
+        expect(await publishReview(target, payload([], 'f01'), gh.fetchImpl)).toMatchObject({ fixed: 2 });
+        const answered = gh.inline.filter(c => c.in_reply_to_id).map(c => c.in_reply_to_id);
+        expect(answered.sort()).toEqual(gh.inline.filter(c => !c.in_reply_to_id).map(c => c.id).sort());
+        expect(gh.issue[0].body).toContain('| semgrep:js-hardcoded-secret | 3 | 3 |');
+    });
+
+    it('matches comments of earlier versions that share one plain marker, one by one', async () => {
+        const plain = 'semgrep:js-hardcoded-secret|CWE-798|src/a.ts';
+        const secret = (line: number) => finding(line, { rule: 'semgrep:js-hardcoded-secret', subject: 'CWE-798' });
+        const payload = (findings: Finding[], commit: string): ReviewPayload => {
+            const keys = commentKeys(findings);
+            return { repository: 'o/r', pull: 7, commit, summary: '### ProvenFlow review', comments: reviewComments(findings, changed, () => undefined, keys), keys: [...keys.values()] };
+        };
+        const target = { token: 't', repository: 'o/r', pull: 7, commit: 'abc' };
+        // Three comments an earlier version posted, all with the plain marker (posted out of line order).
+        const legacy = () => {
+            const gh = fakeGithub();
+            for (const [id, line] of [[1, 11], [2, 4], [3, 5]]) gh.inline.push({ id, line, path: 'src/a.ts', body: `**⚠️ semgrep:js-hardcoded-secret** · CWE-798\n\n<!-- provenflow:${plain} -->` });
+            return gh;
+        };
+        // The same three findings: no duplicate comment.
+        const unchanged = legacy();
+        expect(await publishReview(target, payload([secret(4), secret(5), secret(11)], 'def'), unchanged.fetchImpl)).toMatchObject({ posted: 0, alreadyReported: 3, fixed: 0 });
+        expect(unchanged.calls).not.toContain('POST /repos/o/r/pulls/7/reviews');
+        // All three gone: each of the three threads is answered.
+        const gone = legacy();
+        expect(await publishReview(target, payload([], 'def'), gone.fetchImpl)).toMatchObject({ posted: 0, fixed: 3 });
+        expect(gone.inline.filter(c => c.in_reply_to_id).map(c => c.in_reply_to_id).sort()).toEqual([1, 2, 3]);
+        expect(gone.issue[0].body).toContain('| semgrep:js-hardcoded-secret | 3 | 3 |');
+        // One gone (the one on line 11): the comment on that line is answered.
+        const one = legacy();
+        expect(await publishReview(target, payload([secret(4), secret(5)], 'def'), one.fetchImpl)).toMatchObject({ posted: 0, fixed: 1 });
+        expect(one.inline.filter(c => c.in_reply_to_id).map(c => c.in_reply_to_id)).toEqual([1]);
     });
 
     it('lists findings answered as false positives on the pull request, with the ignore entries that accept them', async () => {

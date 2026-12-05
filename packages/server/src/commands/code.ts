@@ -10,13 +10,13 @@ import {
     changedLines,
     changeSummaryMarkdown,
     checkPayload,
+    commentKeys,
     compareResults,
     compareWithReference,
     comparisonMarkdown,
     CONFIG_FILE,
     createBaseline,
     extractProject,
-    findingKey,
     formatFindings,
     fromFork,
     historyPath,
@@ -114,7 +114,8 @@ export async function reviewCommand(dir: string, values: Values): Promise<number
     clearProgress();
     if (values.state) writeState(values.state, run.result.previous);
     const placed = placeFindings(run.relevant, readFeedback(resolve(dir), run.config.review?.feedback), run.config.review);
-    const comments = run.changed ? reviewComments(placed.inline, run.changed, projectReader(resolve(dir))) : [];
+    // Numbered over all the review's findings, as the keys posted with the comments are.
+    const comments = run.changed ? reviewComments(placed.inline, run.changed, projectReader(resolve(dir)), commentKeys(run.relevant)) : [];
     const body = `${reviewSummary(run.result, run.relevant, comments.length, run.base, run.extras)}${placementMarkdown(placed.summary)}${run.summary ? changeSummaryMarkdown(run.summary) : ''}`;
     console.log(body);
     if (run.result.incremental) console.log(`\n(Incremental: ${run.result.incremental.changed.length} file(s) changed since the last run of this pull request.)`);
@@ -162,7 +163,7 @@ async function postToGithub(run: ReviewRun, body: string, comments: ReviewPayloa
         console.error('--github: not in a GitHub Actions pull_request run (GITHUB_REPOSITORY and GITHUB_EVENT_PATH are needed).');
         return 1;
     }
-    const payload: ReviewPayload = { repository: target.repository, pull: target.pull, commit: target.commit, summary: body, comments, keys: run.relevant.map(findingKey) };
+    const payload: ReviewPayload = { repository: target.repository, pull: target.pull, commit: target.commit, summary: body, comments, keys: [...commentKeys(run.relevant).values()] };
     const out = values['github-out'] ?? (fromFork() ? 'provenflow-review.json' : undefined);
     if (out) {
         // A fork's token cannot post: a trusted workflow posts this file (pflow post-review).
