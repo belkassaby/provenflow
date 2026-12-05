@@ -89,6 +89,9 @@ Editor:
   pflow serve [--port N]                         the editor (diagrams, code base report, C4) and its API on
                                                  http://127.0.0.1 (a free port by default), as the desktop
                                                  application and the VS Code extension run it
+              [--host 0.0.0.0 --server-config file] a team server: OpenID Connect sign-in and roles (viewer,
+                                                 editor, admin), from the file or PROVENFLOW_OIDC_*;
+                                                 another address without sign-in needs --insecure-no-auth
 
 Coding agents:
   pflow mcp                                      MCP server (stdio): project_conventions,

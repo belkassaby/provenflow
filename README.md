@@ -744,7 +744,8 @@ browser.
 | Variable                 | Default                       | Meaning                                       |
 | ------------------------ | ----------------------------- | --------------------------------------------- |
 | `NUXMV_PATH`             | `nuXmv` (looked up on `PATH`) | nuXmv executable                              |
-| `PORT` / `HOST`          | `3000` / `127.0.0.1`          | Listening address (loopback by default)       |
+| `PORT` / `HOST`          | `3000` / `127.0.0.1`          | Listening address (loopback by default; another address needs sign-in or `PROVENFLOW_INSECURE_NO_AUTH=1`) |
+| `PROVENFLOW_OIDC_*`, `PROVENFLOW_SERVER_CONFIG` | none (single user) | OpenID Connect sign-in and roles for a team server ([docs/desktop.md](docs/desktop.md#hosting-the-editor-for-a-team)) |
 | `NUXMV_TIMEOUT_MS`       | `60000`                       | nuXmv is killed after this time               |
 | `NUXMV_MAX_OUTPUT_BYTES` | `5000000`                     | Output kept per run                           |
 | `STATIC_DIR`             | `packages/app/dist/app/browser` | Built UI served on `/`                      |
@@ -857,7 +858,7 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 | `pflow init <dir> [--instructions --llm p:model]` | `provenflow.config.json` proposed from the code and the languages' coding standards (and the checkable rules of AGENTS.md, CLAUDE.md…) |
 | `pflow catalogue [<dir>] [--json] [-o file] [--checks ids \| --skip ids]` | the patterns, principles and anti-patterns the checks verify, explained with examples, and which are selected (`checks` in provenflow.config.json) |
 | `pflow c4 [<dir>] [--scan dirs] [--owner names] [-o file] [--format dsl\|json\|plantuml\|mermaid\|markdown] [--view key] [--merge] [--check]` | the projects around the code base with the same owner as a C4 model (Structurizr DSL), how they depend on each other, and where code belongs; `--check` compares the code base's own `workspace.dsl` with its code (exit 5 on findings) |
-| `pflow serve [--port N]` | the editor (diagrams, code base report, C4) and its API on 127.0.0.1, a free port by default; the VS Code extension's editor tabs run it |
+| `pflow serve [--port N] [--host addr --server-config file] [--insecure-no-auth]` | the editor (diagrams, code base report, C4) and its API on 127.0.0.1, a free port by default; the VS Code extension's editor tabs run it. `--host 0.0.0.0` with OpenID Connect sign-in configured (`--server-config`, `PROVENFLOW_OIDC_*`) makes it a team server with roles (viewer, editor, admin): [docs/desktop.md](docs/desktop.md#hosting-the-editor-for-a-team). Another address without sign-in is refused unless `--insecure-no-auth` |
 | `pflow mcp` | MCP server for coding agents: `project_conventions`, `find_existing_code`, `review_changes`, `propose_fix` |
 | `pflow hook <post-edit\|stop>` | Claude Code hooks: the findings of the uncommitted changes go back to the agent |
 
@@ -884,6 +885,10 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 
 The response contains the raw `stdout`/`stderr` and the parsed `results` (property, verdict, trace),
 `errors` and `warnings`.
+
+`GET /api/session` says who is signed in (`{ auth: false }` on a single-user server). On a team server
+every route needs a session and a role, and requests that change something need the server's
+`Origin` and the session's `x-csrf-token` ([docs/desktop.md](docs/desktop.md#hosting-the-editor-for-a-team)).
 
 ## Tests
 

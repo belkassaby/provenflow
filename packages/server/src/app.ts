@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { GenerationError } from '@provenflow/language';
+import { installAuth, registerSessionRoute } from './auth/routes.js';
 import { createContext, HttpError, type AppOptions } from './context.js';
 import { registerAnalysisRoutes } from './routes/analysis.js';
 import { registerApplyRoutes } from './routes/apply.js';
@@ -18,6 +19,9 @@ const OWN_BODY = ['/api/extract', '/api/apply', '/api/apply-edits', '/api/fix', 
 export function createApp(options: AppOptions): express.Express {
     const app = express();
     app.disable('x-powered-by');
+    // Sign-in and the role check come before anything reads a body.
+    if (options.auth) installAuth(app, options.auth);
+    registerSessionRoute(app);
     const json = express.json({ limit: '2mb' });
     app.use((req, res, next) => (OWN_BODY.includes(req.path) ? next() : json(req, res, next)));
     const ctx = createContext(options);

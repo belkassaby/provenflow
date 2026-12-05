@@ -69,7 +69,8 @@ of two ways:
   - Other browsers can only upload a read-only copy.
 - **Type a folder path:** the folder is read in place, with its `node_modules`, which is more
   precise. This is available when the server is bound to localhost, which is the default;
-  `PROVENFLOW_EXTRACT_PATHS=0` turns it off.
+  `PROVENFLOW_EXTRACT_PATHS=0` turns it off. A team server with sign-in offers it only when its
+  configuration allows it ([desktop.md](desktop.md#hosting-the-editor-for-a-team)).
 
 The tab then shows:
 - the findings by category, with their fix and counterexample;
