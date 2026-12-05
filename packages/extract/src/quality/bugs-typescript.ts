@@ -334,11 +334,43 @@ function stringTimer(call: ts.CallExpression, ctx: Ctx): void {
     if (ts.isStringLiteralLike(code) || ts.isTemplateExpression(code)) report(ctx, 'string-timer', call);
 }
 
+/** `parseInt(x)`: reported; the radix 10 is added only where it cannot change the result (see decimalForParseInt). */
 function parseIntRadix(call: ts.CallExpression, ctx: Ctx): void {
     const callee = call.expression.getText(ctx.sf);
-    if ((callee !== 'parseInt' && callee !== 'Number.parseInt') || call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) return;
-    const end = call.arguments[0].end;
-    report(ctx, 'parseint-without-radix', call, { edit: { start: end, end, replacement: ', 10' } });
+    const [text] = call.arguments;
+    if ((callee !== 'parseInt' && callee !== 'Number.parseInt') || call.arguments.length !== 1 || ts.isSpreadElement(text)) return;
+    const edit = decimalForParseInt(text) ? { start: text.end, end: text.end, replacement: ', 10' } : undefined;
+    report(ctx, 'parseint-without-radix', call, { edit });
+}
+
+/**
+ * Whether parseInt reads the argument in base 10 without a radix, so that adding 10 keeps the result:
+ * a number (its string is never 0x…), or a string whose known start, after spaces and a sign, is not
+ * "0x" and decides it ("12" or "a" do; "0" or "" followed by an unknown part do not).
+ */
+function decimalForParseInt(node: ts.Expression): boolean {
+    const e = skipParens(node);
+    if (ts.isNumericLiteral(e)) return true;
+    if (ts.isPrefixUnaryExpression(e) && (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)) return ts.isNumericLiteral(skipParens(e.operand));
+    const start = knownStart(e);
+    if (start === undefined) return false;
+    const rest = start.text.replace(/^\s*[+-]?/, '');
+    return !/^0[xX]/.test(rest) && (start.whole || rest.length >= 2 || (rest.length === 1 && rest !== '0'));
+}
+
+/** The known start of a string expression (a literal, a template's head, the left of a concatenation with a string), and whether it is the whole string. */
+function knownStart(e: ts.Expression): { text: string; whole: boolean } | undefined {
+    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return { text: e.text, whole: true };
+    if (ts.isTemplateExpression(e)) return { text: e.head.text, whole: false };
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const left = knownStart(skipParens(e.left));
+        return left && { text: left.text, whole: false };
+    }
+    return undefined;
+}
+
+function skipParens(e: ts.Expression): ts.Expression {
+    return ts.isParenthesizedExpression(e) ? skipParens(e.expression) : e;
 }
 
 /** The names a value is given on its way up to the enclosing function: variables, properties, assignment targets, the function. */

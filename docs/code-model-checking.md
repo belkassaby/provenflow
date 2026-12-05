@@ -1022,7 +1022,7 @@ entry, so `checks` selects them by entry.
 | `for-in-array` | Language Trap | warning | TS/JS, typed | `for…in` over an array | |
 | `array-delete` | Language Trap | warning | TS/JS, typed | `delete` of an array element | |
 | `numeric-sort-without-comparator` | Language Trap | warning | TS/JS, typed | `sort()` of numbers without a comparator | |
-| `parseint-without-radix` | Language Trap | info | TS/JS | `parseInt(text)` | adds `, 10` |
+| `parseint-without-radix` | Language Trap | info | TS/JS | `parseInt(text)` | adds `, 10` where that keeps the result: a number, or a string whose known start is not `0x` (none for `parseInt(text)`) |
 | `mutable-default-argument` | Language Trap | warning | Python | a default of `[]`, `{}`, `list()`, `dict()`, `set()`… | |
 | `assert-on-tuple` | Language Trap | error | Python | `assert (condition, "message")` | removes the parentheses |
 | `fstring-without-placeholders` | Language Trap | info | Python | `f"…"` with no `{…}` | drops the `f` |

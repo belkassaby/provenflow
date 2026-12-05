@@ -77,7 +77,7 @@ export const BUG_RULES: Record<string, BugRule> = {
         severity: 'info',
         message: c => `\`${c}\` has no radix: the base then follows the string ("0x10" parses as 16), which is rarely what is meant.`,
         fix: 'Pass the radix, parseInt(text, 10), or use Number(text).',
-        autoFix: 'Adds the radix 10.'
+        autoFix: 'Adds the radix 10, where the argument is known to be read in base 10 already (a number, or a string whose start is not 0x).'
     },
     'mutable-default-argument': {
         practice: TRAP,

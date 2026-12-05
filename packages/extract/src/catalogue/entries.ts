@@ -717,7 +717,7 @@ export const PATTERNS_CATALOGUE: Practice[] = [
         },
         checks: 'In TypeScript and JavaScript, with the type checker: for…in over an array, delete of an array element, sort() of numbers without a comparator; on the syntax tree, parseInt without a radix. In Python: mutable default arguments ([], {}, list(), dict(), set()…), assert on a tuple, f-strings without placeholders.',
         rules: ['for-in-array', 'array-delete', 'numeric-sort-without-comparator', 'parseint-without-radix', 'mutable-default-argument', 'assert-on-tuple', 'fstring-without-placeholders'],
-        autoFix: 'Adds the radix 10 to parseInt, removes the parentheses of an asserted tuple, and drops the f of an f-string without placeholders.',
+        autoFix: 'Adds the radix 10 to parseInt where the argument is already read in base 10 (a number, or a string that does not start with 0x), removes the parentheses of an asserted tuple, and drops the f of an f-string without placeholders.',
         sources: [
             { title: 'Effective Python, 2nd edition (Brett Slatkin, 2019)', where: 'Item 24: Use None and Docstrings to Specify Dynamic Default Arguments' },
             { title: 'JavaScript: The Good Parts (Douglas Crockford, 2008)', where: 'Appendix A: Awful Parts, Appendix B: Bad Parts' },

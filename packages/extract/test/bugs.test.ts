@@ -123,13 +123,24 @@ describe('bug fixes', () => {
     it('rewrites TypeScript', () => {
         expect(fixed('a.ts', 'nan-comparison', 'if (x !== NaN) run();\n')).toBe('if (!Number.isNaN(x)) run();\n');
         expect(fixed('a.ts', 'self-comparison', 'if (n !== n) run();\n')).toBe('if (Number.isNaN(n)) run();\n');
-        expect(fixed('a.ts', 'parseint-without-radix', 'const n = parseInt(text);\n')).toBe('const n = parseInt(text, 10);\n');
+        expect(fixed('a.ts', 'parseint-without-radix', "const n = parseInt('42px');\n")).toBe("const n = parseInt('42px', 10);\n");
+        expect(fixed('a.ts', 'parseint-without-radix', 'const n = parseInt(-7.5) + parseInt(`1${rest}`);\n')).toBe('const n = parseInt(-7.5, 10) + parseInt(`1${rest}`);\n');
         expect(fixed('a.ts', 'loose-equality', 'if (n != 0) run();\n')).toBe('if (n !== 0) run();\n');
         expect(fixed('a.ts', 'negated-instanceof', 'if (!e instanceof Error) run();\n')).toBe('if (!(e instanceof Error)) run();\n');
         expect(fixed('a.ts', 'deprecated-buffer-constructor', 'const b = new Buffer(text);\n')).toBe('const b = Buffer.from(text);\n');
         expect(fixed('a.ts', 'lost-error-cause', "try { run(); } catch (e) { throw new Error('failed'); }\n")).toBe("try { run(); } catch (e) { throw new Error('failed', { cause: e }); }\n");
         expect(fixed('a.ts', 'unreachable-code', 'function f() {\n    return 1;\n    run();\n    stop();\n}\n')).toBe('function f() {\n    return 1;\n}\n');
         expect(fixed('a.ts', 'debugger-statement', 'run();\ndebugger;\nstop();\n')).toBe('run();\nstop();\n');
+    });
+
+    it('adds no radix where it could change what parseInt returns', () => {
+        // parseInt('0x10') is 16 and parseInt('0x10', 10) is 0: only a decided base 10 gets the fix.
+        for (const call of ['parseInt(text)', "parseInt('0x10')", "parseInt(' -0X1f')", 'parseInt(`0${rest}`)', "parseInt('' + text)", 'Number.parseInt(input.value)']) {
+            const text = `const n = ${call};\n`;
+            const bugs = typescriptBugs('a.ts', text).filter(b => b.rule === 'parseint-without-radix');
+            expect(bugs, call).toHaveLength(1);
+            expect(bugs[0].edit, call).toBeUndefined();
+        }
     });
 
     it('rewrites Python', () => {
@@ -196,10 +207,10 @@ describe('bug rules on a project', () => {
     }, 120_000);
 
     it('proposes the mechanical fixes as quick fixes', () => {
-        const text = 'export function count(text: string): number {\n    return parseInt(text);\n}\n';
+        const text = "export function count(text: string): number {\n    return parseInt('8080') + text.length;\n}\n";
         const finding: Finding = { rule: 'parseint-without-radix', category: 'practice', severity: 'info', subject: 'count', message: '', fix: '', source: 'analysis', loc: { file: 'count.ts', line: 2 } };
         const [proposal] = quickFixes([finding], result.facts, result.models, () => text);
-        expect(proposal.edits[0].replace).toContain('parseInt(text, 10)');
+        expect(proposal.edits[0].replace).toContain("parseInt('8080', 10)");
         expect(proposal.explanation).toContain('radix');
     });
 });
