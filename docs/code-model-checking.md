@@ -1413,7 +1413,10 @@ Later pushes do not repeat the review. Each comment carries a hidden marker with
 
 When a file has several findings of the same rule and subject, the second, third and later ones (in
 line order) get `#2`, `#3`... in their marker. Each one is then counted and answered on its own:
-when one of three goes, one comment gets the reply, and when all go, all three do. The number
+when one of three goes, one comment gets the reply, and when all go, all three do. Comments that
+earlier versions posted all carry the plain marker. They are numbered the same way, by their line,
+so a pull request reviewed before this change gets no duplicate comments, and each of its comments
+is still answered when its finding goes. The number
 follows line order, so when the middle one goes, the reply may land under a different comment of
 the three. The count stays right. Answers to a numbered comment count for the finding itself in
 `pflow feedback` and in the suggested `ignore` entries.

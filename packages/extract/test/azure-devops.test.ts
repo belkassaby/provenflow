@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { azureBase, azureDescription, azureMarkdown, azureTargetFromEnv, publishAzureReview, publishAzureStatus, reviewComments, type AzureReview, type AzureTarget, type Finding } from '../src/index.js';
+import { azureBase, azureDescription, azureMarkdown, azureTargetFromEnv, commentKeys, publishAzureReview, publishAzureStatus, reviewComments, type AzureReview, type AzureTarget, type Finding } from '../src/index.js';
 
 const BASE = 'https://dev.azure.com/org/My%20Project/_apis/git/repositories/repo-1/pullRequests/42';
 
@@ -78,7 +78,7 @@ function finding(line: number, extra: Partial<Finding> = {}): Finding {
 const changed = new Map([['src/a.ts', new Set([4, 11])]]);
 
 function review(findings: Finding[], state: AzureReview['state'] = 'failed'): AzureReview {
-    return { summary: '### ProvenFlow review', comments: reviewComments(findings, changed, () => undefined), keys: findings.map(f => `${f.rule}|${f.subject}|${f.loc?.file ?? ''}`), state, description: azureDescription({ error: findings.length, warning: 0, info: 0 }, findings.length) };
+    return { summary: '### ProvenFlow review', comments: reviewComments(findings, changed, () => undefined), keys: [...commentKeys(findings).values()], state, description: azureDescription({ error: findings.length, warning: 0, info: 0 }, findings.length) };
 }
 
 describe('Azure DevOps pull requests', () => {
@@ -132,6 +132,21 @@ describe('Azure DevOps pull requests', () => {
         await publishAzureStatus(azureTargetFromEnv(ENV)!, 'error', 'the analysis failed', az.fetchImpl);
         expect(az.statuses).toEqual([expect.objectContaining({ state: 'error', iteration: 2 })]);
         expect(azureMarkdown('a\n```suggestion\nx\n```')).toBe('a\n```\nx\n```');
+    });
+
+    it('matches threads of earlier versions that share one plain marker, one by one', async () => {
+        const target = azureTargetFromEnv(ENV)!;
+        const findings = [finding(4, { subject: 'x' }), finding(11, { subject: 'x' })];
+        const legacy = () => {
+            const az = fakeAzure();
+            for (const line of [11, 4]) az.threads.push({ id: az.threads.length + 1, status: 'active', comments: [{ id: 1, content: 'm\n\n<!-- provenflow:r|x|src/a.ts -->' }], threadContext: { filePath: '/src/a.ts', rightFileStart: { line } } });
+            return az;
+        };
+        const unchanged = legacy();
+        expect(await publishAzureReview(target, review(findings), unchanged.fetchImpl)).toMatchObject({ posted: 0, alreadyReported: 2, fixed: 0 });
+        const gone = legacy();
+        expect(await publishAzureReview(target, review([], 'succeeded'), gone.fetchImpl)).toMatchObject({ posted: 0, fixed: 2 });
+        expect(gone.threads.slice(0, 2).map(t => t.status)).toEqual(['fixed', 'fixed']);
     });
 
     it('posts no status for a commit that is not one of the pull request\'s pushes', async () => {

@@ -11,7 +11,7 @@ import type { ExtractionResult } from './project.js';
 import { formatLocation } from './ir.js';
 import type { Finding } from './models.js';
 import { findingKey } from './incremental.js';
-import { findingKeyOfComment, githubApi, marker, MARKER, versionMarker, type GithubApi, type GithubTarget } from './github-api.js';
+import { byCommentKey, findingKeyOfComment, githubApi, marker, MARKER, versionMarker, type GithubApi, type GithubTarget, type KeyedComment } from './github-api.js';
 import { PROVENFLOW_VERSION } from './version.js';
 import { labelsFromComments } from './review-feedback.js';
 import { disputedMarkdown } from './review-placement.js';
@@ -209,6 +209,9 @@ interface GithubComment {
     in_reply_to_id?: number;
     html_url?: string;
     created_at?: string;
+    /** The line of the comment in the pull request's diff (null once outdated), and when it was made. */
+    line?: number | null;
+    original_line?: number | null;
 }
 
 /**
@@ -237,14 +240,14 @@ export async function publishReview(target: GithubTarget, payload: ReviewPayload
 
 /** The findings commented before on this pull request (by their marker), and the comments already answered as fixed. */
 function earlierComments(inline: GithubComment[]): { reported: Map<string, GithubComment>; closed: Set<number> } {
-    const reported = new Map<string, GithubComment>();
+    const findings: Array<KeyedComment<GithubComment>> = [];
     const closed = new Set<number>();
     for (const c of inline) {
         const key = MARKER.exec(c.body ?? '')?.[1];
         if (key === FIXED && c.in_reply_to_id) closed.add(c.in_reply_to_id);
-        else if (key && !c.in_reply_to_id && !reported.has(key)) reported.set(key, c);
+        else if (key && !c.in_reply_to_id) findings.push({ key, line: c.line ?? c.original_line ?? 0, order: c.id, item: c });
     }
-    return { reported, closed };
+    return { reported: byCommentKey(findings), closed };
 }
 
 /** The new findings as one review; those GitHub cannot attach to the diff (422) are folded into the summary. */

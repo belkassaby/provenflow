@@ -5,7 +5,7 @@
  * one summary thread edited on each run. Each thread carries the finding's hidden marker, as the
  * GitHub comments do, so a later run neither repeats it nor misses that it was fixed.
  */
-import { commentKey, marker } from './github-api.js';
+import { byCommentKey, commentKey, marker } from './github-api.js';
 import type { ReviewComment } from './review.js';
 import { PROVENFLOW_VERSION } from './version.js';
 
@@ -54,6 +54,7 @@ interface AzureThread {
     status?: string | number;
     isDeleted?: boolean;
     comments?: AzureComment[];
+    threadContext?: { rightFileStart?: { line?: number } };
 }
 
 const API_VERSION = '7.1';
@@ -151,12 +152,12 @@ async function analysedIteration(api: AzureApi, target: AzureTarget): Promise<nu
 
 /** ProvenFlow's finding threads of the pull request, by the key in their first comment. */
 function reportedThreads(threads: AzureThread[]): Map<string, AzureThread> {
-    const reported = new Map<string, AzureThread>();
-    for (const t of threads) {
-        const key = t.isDeleted ? undefined : commentKey(t.comments?.[0]?.content ?? '');
-        if (key && key !== SUMMARY && !reported.has(key)) reported.set(key, t);
-    }
-    return reported;
+    return byCommentKey(
+        threads.flatMap(t => {
+            const key = t.isDeleted ? undefined : commentKey(t.comments?.[0]?.content ?? '');
+            return key && key !== SUMMARY ? [{ key, line: t.threadContext?.rightFileStart?.line ?? 0, order: t.id, item: t }] : [];
+        })
+    );
 }
 
 /** Active (or pending) threads: those not yet resolved by anyone. */

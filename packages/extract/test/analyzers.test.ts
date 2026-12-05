@@ -197,7 +197,7 @@ describe('pull request review', () => {
 
     /** A fake GitHub: pull request comments, issue comments, reviews and replies, kept in memory. */
     function fakeGithub(head = 'abc') {
-        const inline: Array<{ id: number; body: string; in_reply_to_id?: number; path?: string }> = [];
+        const inline: Array<{ id: number; body: string; in_reply_to_id?: number; path?: string; line?: number }> = [];
         const issue: Array<{ id: number; body: string }> = [];
         const calls: string[] = [];
         let next = 1;
@@ -211,7 +211,7 @@ describe('pull request review', () => {
             if (method === 'GET' && path === '/repos/o/r/issues/7/comments') return json(issue);
             if (method === 'GET' && path === '/repos/o/r/pulls/7') return json({ head: { sha: head } });
             if (method === 'POST' && path === '/repos/o/r/pulls/7/reviews') {
-                for (const c of body.comments) inline.push({ id: next++, body: c.body, path: c.path });
+                for (const c of body.comments) inline.push({ id: next++, body: c.body, path: c.path, line: c.line });
                 return json({ html_url: 'https://github.com/o/r/pull/7#review' });
             }
             const reply = /^\/repos\/o\/r\/pulls\/7\/comments\/(\d+)\/replies$/.exec(path);
@@ -272,6 +272,35 @@ describe('pull request review', () => {
         const answered = gh.inline.filter(c => c.in_reply_to_id).map(c => c.in_reply_to_id);
         expect(answered.sort()).toEqual(gh.inline.filter(c => !c.in_reply_to_id).map(c => c.id).sort());
         expect(gh.issue[0].body).toContain('| semgrep:js-hardcoded-secret | 3 | 3 |');
+    });
+
+    it('matches comments of earlier versions that share one plain marker, one by one', async () => {
+        const plain = 'semgrep:js-hardcoded-secret|CWE-798|src/a.ts';
+        const secret = (line: number) => finding(line, { rule: 'semgrep:js-hardcoded-secret', subject: 'CWE-798' });
+        const payload = (findings: Finding[], commit: string): ReviewPayload => {
+            const keys = commentKeys(findings);
+            return { repository: 'o/r', pull: 7, commit, summary: '### ProvenFlow review', comments: reviewComments(findings, changed, () => undefined, keys), keys: [...keys.values()] };
+        };
+        const target = { token: 't', repository: 'o/r', pull: 7, commit: 'abc' };
+        // Three comments an earlier version posted, all with the plain marker (posted out of line order).
+        const legacy = () => {
+            const gh = fakeGithub();
+            for (const [id, line] of [[1, 11], [2, 4], [3, 5]]) gh.inline.push({ id, line, path: 'src/a.ts', body: `**⚠️ semgrep:js-hardcoded-secret** · CWE-798\n\n<!-- provenflow:${plain} -->` });
+            return gh;
+        };
+        // The same three findings: no duplicate comment.
+        const unchanged = legacy();
+        expect(await publishReview(target, payload([secret(4), secret(5), secret(11)], 'def'), unchanged.fetchImpl)).toMatchObject({ posted: 0, alreadyReported: 3, fixed: 0 });
+        expect(unchanged.calls).not.toContain('POST /repos/o/r/pulls/7/reviews');
+        // All three gone: each of the three threads is answered.
+        const gone = legacy();
+        expect(await publishReview(target, payload([], 'def'), gone.fetchImpl)).toMatchObject({ posted: 0, fixed: 3 });
+        expect(gone.inline.filter(c => c.in_reply_to_id).map(c => c.in_reply_to_id).sort()).toEqual([1, 2, 3]);
+        expect(gone.issue[0].body).toContain('| semgrep:js-hardcoded-secret | 3 | 3 |');
+        // One gone (the one on line 11): the comment on that line is answered.
+        const one = legacy();
+        expect(await publishReview(target, payload([secret(4), secret(5)], 'def'), one.fetchImpl)).toMatchObject({ posted: 0, fixed: 1 });
+        expect(one.inline.filter(c => c.in_reply_to_id).map(c => c.in_reply_to_id)).toEqual([1]);
     });
 
     it('lists findings answered as false positives on the pull request, with the ignore entries that accept them', async () => {
