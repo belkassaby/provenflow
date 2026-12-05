@@ -652,6 +652,52 @@ a note says so and the analysis goes on.
 "advisories": { "osv": true, "private": ["@acme/*", "acme-*"] }
 ```
 
+**Licences.** With a licence policy under `advisories.licenses`, every locked dependency's licence
+is checked against it. This needs no network and no `--osv`. With neither `deny` nor `allow` there
+is no check, so projects without a policy see no change. The JSON keys use the SPDX spelling
+(`licenses`, as `license` in package.json); the findings and these docs say "licence".
+
+```json
+"advisories": {
+  "licenses": {
+    "deny": ["GPL-*", "AGPL-*", "SSPL-*"],
+    "allow": ["MIT", "Apache-2.0", "BSD-*", "ISC"],
+    "severity": "error",
+    "dev": false
+  }
+}
+```
+
+- `deny` and `allow` hold SPDX ids or globs (`*` for any text), compared without case. A licence is
+  accepted when no `deny` entry matches it and, if `allow` is given, an `allow` entry does. The
+  deprecated `GPL-2.0+` also counts as `GPL-2.0`.
+- SPDX expressions: an `OR` is accepted when one side is (you may choose that licence), an `AND`
+  when every side is. `A WITH exception` matches entries for `A` and for the whole `A WITH
+  exception`, and an `allow` entry naming the whole form overrides a `deny` of `A`.
+- `severity` is the severity of `dependency-licence` (default error). `dev: true` also checks
+  development-only dependencies (npm's `dev` packages, composer's `packages-dev`), which are left
+  out by default. Names matching `private` are not checked.
+
+| rule | severity | when |
+| --- | --- | --- |
+| `dependency-licence` | error (`severity`) | A locked dependency's licence is denied, or not in `allow`. The finding names the licence and the entry that rejects it, on the lockfile's line. |
+| `dependency-licence-unknown` | info | Its licence cannot be read, or is not an SPDX expression (`SEE LICENSE IN EULA.txt`, free text): it cannot be checked. |
+
+Where the licences come from, without the network:
+- **npm:** the `license` field of `package-lock.json` (v2 and later), else the installed
+  `node_modules/<name>/package.json` (`license`, or the old `licenses` list, as alternatives).
+- **Python:** the installed distribution's `*.dist-info/METADATA`, from the project's `.venv`,
+  `venv` or `env`, else from `python3`'s site-packages: `License-Expression` (PEP 639), else a
+  short `License` field, else the `License ::` classifiers (as alternatives). Common names are
+  turned into SPDX ids ("Apache Software License" → `Apache-2.0`); "BSD License" says no more than
+  `BSD`, so allow it as `BSD` or `BSD*`.
+- **PHP:** the `license` list of `composer.lock`.
+- **Rust:** Cargo's registry cache (`~/.cargo/registry/src`, or `$CARGO_HOME`).
+- Go and Maven record no licence locally: their packages are not checked.
+
+When none of a lockfile's packages has a readable licence (the dependencies are not installed), one
+note says so instead of a finding per package.
+
 ### Tests and coverage
 
 ProvenFlow reads the coverage reports of the project's own test run: LCOV (Jest, Vitest, c8, nyc,
@@ -871,7 +917,8 @@ cycles and paradigm profiles.
 - `coverage.reports` lists the coverage reports to read; `mutation` sets the test command and the
   number of mutants.
 - `hotspots.months` is how much git history weighs the hotspots (`false`: none);
-  `advisories` turns on the OSV check and lists private package names never sent; `history` is
+  `advisories` turns on the OSV check, lists private package names never sent and sets the licence
+  policy (`licenses`); `history` is
   where each run's measures go (`false`: nowhere); `c4.model` is the C4 model compared with the code
   (found under `docs/` by default; `false` turns the comparison off).
 - `baseline` is the file of accepted findings (default `provenflow-baseline.json` when it exists).

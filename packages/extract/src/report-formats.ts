@@ -34,7 +34,9 @@ const CATEGORY_DOCS: Record<Category, string> = {
 /** Rules documented apart from the rest of their category. */
 const RULE_DOCS: Record<string, string> = {
     'vulnerable-dependency': '#dependency-risks-osv-licences',
-    'malicious-dependency': '#dependency-risks-osv-licences'
+    'malicious-dependency': '#dependency-risks-osv-licences',
+    'dependency-licence': '#dependency-risks-osv-licences',
+    'dependency-licence-unknown': '#dependency-risks-osv-licences'
 };
 
 function docsOf(f: Finding): string {

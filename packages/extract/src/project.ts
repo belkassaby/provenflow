@@ -13,6 +13,7 @@ import { mergeFacts, type Facts } from './ir.js';
 import { analyseArchitecture, type ArchitectureResult } from './architecture.js';
 import { buildLifecycles } from './lifecycles.js';
 import { vulnerableDependencies, type AdvisoryResult } from './advisories/osv.js';
+import { dependencyLicences, licencePolicyOn } from './advisories/licences.js';
 import { modelDrift } from './c4/index.js';
 import { confirmUnreachableInC, runAnalyzers, type AnalyzerOutput, type ToolRun } from './analyzers/index.js';
 import { ChangeChecker, detectChecks } from './buildcheck.js';
@@ -331,13 +332,16 @@ function driftPhase(run: Run): { findings: Finding[]; notes: string[] } {
     }
 }
 
-/** Known vulnerabilities of the locked dependency versions (osv.dev), when asked for; not when checking a proposed change. */
+/** Known vulnerabilities of the locked dependency versions (osv.dev) and their licences, when asked for; not when checking a proposed change. */
 async function advisoriesPhase(run: Run, facts: Facts): Promise<AdvisoryResult | undefined> {
     const { root, config, options, progress } = run;
     const advisories = { ...config.advisories, osv: options.osv || config.advisories?.osv };
-    if (!advisories.osv || options.rerunOf) return undefined;
+    if (options.rerunOf || (!advisories.osv && !licencePolicyOn(advisories.licenses))) return undefined;
+    const licences = dependencyLicences(root, advisories, config.exclude);
+    if (!advisories.osv) return licences;
     await progress('analyzers', 'Asking the OSV database about the locked dependency versions…');
-    return vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude, facts });
+    const osv = await vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude, facts });
+    return { findings: [...osv.findings, ...licences.findings], notes: [...osv.notes, ...licences.notes] };
 }
 
 function withAdvisories(tools: AnalyzerOutput, advisories: AdvisoryResult | undefined): AnalyzerOutput {

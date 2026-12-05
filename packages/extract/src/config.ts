@@ -170,6 +170,23 @@ export interface AdvisoriesConfig {
     private?: string[];
     /** The OSV API (default https://api.osv.dev). */
     url?: string;
+    /** Which licences the dependencies may have (no check unless `deny` or `allow` is given; read without the network). */
+    licenses?: LicensePolicy;
+}
+
+/**
+ * The dependencies' licences, as SPDX ids or globs ("GPL-*", "*-only"), compared without case. An SPDX
+ * expression is accepted when one side of each OR, and every side of each AND, is accepted.
+ */
+export interface LicensePolicy {
+    /** Licences never accepted. */
+    deny?: string[];
+    /** When given, the only licences accepted. */
+    allow?: string[];
+    /** Severity of `dependency-licence` findings (default error). */
+    severity?: 'error' | 'warning' | 'info';
+    /** Check development-only dependencies too (npm's `dev` packages; default false). */
+    dev?: boolean;
 }
 
 export interface ProvenflowConfig {
@@ -195,7 +212,7 @@ export interface ProvenflowConfig {
     coverage?: CoverageConfig;
     /** Hotspots: complexity weighed by the commits of the last `months` (default 12). `false` leaves git history out. */
     hotspots?: { months?: number } | false;
-    /** Known vulnerabilities of the dependencies, from the OSV database (off by default: it sends package names and versions to osv.dev). */
+    /** Known vulnerabilities of the dependencies, from the OSV database (off by default: it sends package names and versions to osv.dev), and their licences. */
     advisories?: AdvisoriesConfig;
     /** The code base's C4 model to compare with its code (default: docs/c4/workspace.dsl and the like); `false` turns the comparison off. */
     c4?: { model?: string } | false;

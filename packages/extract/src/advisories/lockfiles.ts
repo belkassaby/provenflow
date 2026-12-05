@@ -18,6 +18,12 @@ export interface LockedPackage {
     /** The lockfile (relative to the analysed folder) and the line naming the package. */
     file: string;
     line: number;
+    /** The licence the lockfile records (package-lock.json v2+, composer.lock). */
+    license?: string;
+    /** Only a development dependency (package-lock.json). */
+    dev?: boolean;
+    /** Where it is installed, relative to the lockfile's folder (package-lock.json: node_modules/...). */
+    path?: string;
 }
 
 type Reader = (text: string, file: string) => LockedPackage[];
@@ -75,6 +81,8 @@ interface NpmLockEntry {
     version?: string;
     resolved?: string;
     link?: boolean;
+    license?: string;
+    dev?: boolean;
 }
 
 const PUBLIC_NPM = /^https:\/\/registry\.(npmjs\.org|yarnpkg\.com)\//;
@@ -85,7 +93,8 @@ function npmLock(text: string, file: string): LockedPackage[] {
     return Object.entries(lock?.packages ?? {}).flatMap(([path, entry]) => {
         const at = path.lastIndexOf('node_modules/');
         if (at < 0 || entry.link || !entry.version || (entry.resolved && !PUBLIC_NPM.test(entry.resolved))) return [];
-        return [{ name: path.slice(at + 'node_modules/'.length), version: entry.version, ecosystem: 'npm' as const, file, line: lineOf(text, `"${path}"`) }];
+        const name = path.slice(at + 'node_modules/'.length);
+        return [{ name, version: entry.version, ecosystem: 'npm' as const, file, line: lineOf(text, `"${path}"`), license: entry.license, dev: entry.dev, path }];
     });
 }
 
@@ -119,9 +128,10 @@ function goMod(text: string, file: string): LockedPackage[] {
 
 /** composer.lock: `packages` and `packages-dev`. */
 function composerLock(text: string, file: string): LockedPackage[] {
-    const lock = parseJson<Record<string, Array<{ name?: string; version?: string }>>>(text);
-    return [...(lock?.['packages'] ?? []), ...(lock?.['packages-dev'] ?? [])].flatMap(p =>
-        p.name && p.version ? [{ name: p.name, version: p.version.replace(/^v/, ''), ecosystem: 'Packagist' as const, file, line: lineOf(text, `"name": "${p.name}"`) }] : []
+    const lock = parseJson<Record<string, Array<{ name?: string; version?: string; license?: string[] }>>>(text);
+    const all = [...(lock?.['packages'] ?? []).map(p => ({ ...p, dev: false })), ...(lock?.['packages-dev'] ?? []).map(p => ({ ...p, dev: true }))];
+    return all.flatMap(p =>
+        p.name && p.version ? [{ name: p.name, version: p.version.replace(/^v/, ''), ecosystem: 'Packagist' as const, file, line: lineOf(text, `"name": "${p.name}"`), license: p.license?.length ? p.license.join(' OR ') : undefined, dev: p.dev }] : []
     );
 }
 
