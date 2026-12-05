@@ -53,11 +53,14 @@ Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rus
                                                  code base's own workspace.dsl
   pflow review <dir> [--base <git-ref>] [--files] [--new-only] [--mutate N] [--coverage report]...
                [--fix] [--github] [--check-run] [--github-out file] [--state dir] [--fail-on ...]
+               [--llm provider:model --summary]
                                                  the findings on the lines changed since --base; --new-only
                                                  drops those the base already had; --mutate mutation-tests
                                                  N changed lines; --github posts a pull-request review
                                                  (new findings only on later pushes), --check-run a check
-                                                 run; --github-out writes the review to a file (forks)
+                                                 run; --github-out writes the review to a file (forks);
+                                                 --summary adds the LLM's summary of the change (never a
+                                                 finding, never gates)
   pflow post-review <review.json>                posts a review written by --github-out (a trusted
                                                  workflow, after the fork's run)
   pflow baseline <dir> [-o file] [--update]      accept today's findings (provenflow-baseline.json): only

@@ -5,7 +5,8 @@
  *   change touched) → test findings (uncovered changed lines, or source changed without tests) →
  *   optional mutation testing of the changed lines → only what the change adds (against the base
  *   revision's analysis and the baseline) → what fails, with the stricter policy for agent-written
- *   lines.
+ *   lines → optionally, a summary of the change written by the LLM (after the gate: it changes
+ *   nothing of it).
  */
 import { join, resolve } from 'node:path';
 import { loadConfig, type ProvenflowConfig } from './config.js';
@@ -16,6 +17,8 @@ import type { Finding, Severity } from './models.js';
 import { runMutation, type MutationRun } from './mutation.js';
 import { readCoverage } from './quality/coverage.js';
 import { changedLines, onChanged, type ChangedLines } from './review.js';
+import { cachedProvider } from './llm.js';
+import { boundDiff, changeIntent, gitDiffText, summarizeChange, SUMMARY_DIFF_LIMIT, type ChangeIntent, type ChangeSummary } from './review-summary.js';
 
 export interface ReviewOptions extends ExtractOptions {
     /** Git revision the change is compared with (all findings when omitted). */
@@ -31,6 +34,12 @@ export interface ReviewOptions extends ExtractOptions {
     /** Test command for mutation testing (default: detected). */
     mutationTest?: string;
     failOn?: Severity | 'none';
+    /** Ask the LLM (`llm`) for a summary of the change (default: the config's `review.summary`). */
+    summary?: boolean;
+    /** Characters of diff the summary may send (default SUMMARY_DIFF_LIMIT). */
+    summaryLimit?: number;
+    /** The change's stated intent (default: the pull request's description, else the commit messages). */
+    intent?: ChangeIntent;
 }
 
 export interface ReviewRun {
@@ -53,6 +62,8 @@ export interface ReviewRun {
     /** Lines for the review's summary. */
     extras: string[];
     notes: string[];
+    /** The LLM's summary of the change, when asked for and had: never a finding. */
+    summary?: ChangeSummary;
 }
 
 export async function runReview(folder: string, options: ReviewOptions = {}): Promise<ReviewRun> {
@@ -70,7 +81,25 @@ export async function runReview(folder: string, options: ReviewOptions = {}): Pr
     if (changed && options.base) withAgents(run, root, options.base, changed);
     const agents = run.agents?.commits.length ? { lines: run.agents.lines, policy: config.agents ?? {} } : undefined;
     run.failing = failing(run.relevant, options.failOn ?? 'error', agents);
+    await withSummary(run, root, options);
     return run;
+}
+
+/** The LLM's summary of the change, after the gate; left out with a note when it cannot be had. */
+async function withSummary(run: ReviewRun, root: string, options: ReviewOptions): Promise<void> {
+    if (!(options.summary ?? run.config.review?.summary)) return;
+    const missing = !options.llm ? 'no LLM is configured (--llm provider:model)' : !options.base ? 'it needs the base revision of the change (--base)' : undefined;
+    if (missing || !options.llm || !options.base) {
+        run.notes.push(`summary: left out, ${missing}.`);
+        return;
+    }
+    try {
+        const llm = cachedProvider(options.llm, options.cacheDir ?? join(root, '.provenflow', 'cache'));
+        const diff = boundDiff(gitDiffText(root, options.base), options.summaryLimit ?? SUMMARY_DIFF_LIMIT, run.config.exclude ?? []);
+        run.summary = await summarizeChange(llm, diff, options.intent ?? (await changeIntent(root, options.base)), run.relevant);
+    } catch (error) {
+        run.notes.push(`summary: left out, the LLM could not write it (${(error as Error).message}).`);
+    }
 }
 
 /** Findings on the changed lines (duplicates on the side the change touched), with the test findings of the change. */

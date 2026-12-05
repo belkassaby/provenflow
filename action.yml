@@ -56,6 +56,9 @@ inputs:
   llm-fixes:
     description: How many findings the LLM is asked to fix.
     default: '5'
+  summary:
+    description: Add a summary of the pull request written by the LLM (llm input) to the summary comment, with an intent check against its title and description; never a finding, never changes the result. Sends the diff (cut at 40,000 characters), the title, description, linked issues and the findings' summaries.
+    default: 'false'
   anthropic-api-key:
     description: For llm anthropic:<model> (pass a secret).
     default: ''
@@ -171,6 +174,7 @@ runs:
         while IFS= read -r report; do [ -n "$report" ] && args+=(--coverage "$report"); done <<< "$INPUT_COVERAGE"
         [ "${{ inputs.incremental }}" = "true" ] && args+=(--state "$RUNNER_TEMP/provenflow-state")
         [ -n "${{ inputs.llm }}" ] && args+=(--llm "${{ inputs.llm }}" --llm-fixes "${{ inputs.llm-fixes }}")
+        [ "${{ inputs.summary }}" = "true" ] && args+=(--summary)
         set +e
         node "${{ github.action_path }}/packages/server/out/cli.js" "${args[@]}" | tee "$RUNNER_TEMP/provenflow-review.txt"
         code=${PIPESTATUS[0]}

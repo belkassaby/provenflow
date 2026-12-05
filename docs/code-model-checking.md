@@ -851,7 +851,8 @@ cycles and paradigm profiles.
 - `review` sets what a pull-request review comments on inline: the answers file (`feedback`,
   `false` for none), the share of answered findings a rule needs to have been real (`minPrecision`,
   after `minAnswers` answers), and `rules` placed `inline` or in the `summary` whatever the answers
-  say. See [Answers to reviews](#answers-to-reviews-pflow-feedback).
+  say. See [Answers to reviews](#answers-to-reviews-pflow-feedback). `summary: true` adds the LLM's
+  summary of the change to the review (see [Summary of the change](#summary-of-the-change-written-by-an-llm)).
 - `checks` selects the entries of the [patterns and practices catalogue](#patterns-and-practices-the-catalogue)
   to check: `select` replaces the default selection, `skip` removes entries from it.
 
@@ -1021,6 +1022,7 @@ LLMs are non-deterministic, so nothing they say is used without a check:
 | which values a computed write can set (`this.status.set(next)`) | it cites a write the parser found (file and line) and uses values of the variable's type |
 | which requirements a machine should satisfy (from names, comments, transitions) | the property parses; nuXmv then decides whether the code satisfies it |
 | a patch for a finding, as exact search/replace edits | the edits apply, and re-running *every* check on the patched files removes the finding without adding a new warning; otherwise the patch is shown as "not verified" |
+| a summary of a pull request and how it compares with its description (`pflow review --summary`, opt-in) | nothing to verify, so it is never a finding: it is shown in its own section labelled as the LLM's and changes nothing of the check ([details](#summary-of-the-change-written-by-an-llm)) |
 
 The patch check runs in memory, through file overrides passed to both front ends. Your working
 tree is never modified. Answers are cached under `.provenflow/cache/` by the hash of the prompt,
@@ -1080,6 +1082,35 @@ Later pushes do not repeat the review. Each comment carries a hidden marker with
 
 `--state <dir>` keeps the run between pushes; the Action keeps it in the Actions cache, so a push
 re-analyses only the files it changed.
+
+### Summary of the change, written by an LLM
+
+Opt-in: `pflow review --llm <provider:model> --summary` (or `"review": { "summary": true }` in
+provenflow.config.json, or the Action's `summary: true` with its `llm` input). The LLM is asked for:
+- what the change does, grouped by area (a module, a feature, tests, docs, build), in a few bullets;
+- an intent check: whether the diff matches the pull request's title and description (and the
+  issues it closes, "Fixes #12", read with the job's token), with the changes the description does
+  not mention and the stated goals the diff does not touch. Outside a pull request, the commit
+  messages since `--base` are the stated intent;
+- which of the review's findings belong to which change, by the ids it was given: a finding it
+  names that it was not given is dropped.
+
+It goes in its own section of the summary comment, **Summary (written by an LLM; not a finding)**,
+with the model's name and how much of the diff it saw. It never creates findings, never changes
+which findings fail or the exit code, and is left out, with a note, when no LLM is configured, there
+is no `--base`, or the call fails. Its text is put on one line per bullet, without HTML or
+@-mentions.
+
+What is sent, and nothing else: the diff since the base with 3 lines of context, cut at 40,000
+characters (whole files in order, the last one cut; the prompt states the limit and how much was
+sent); the list of every changed file; the title and description (4,000 characters), up to 3 linked
+issues (2,000 characters each) or the commit messages; and a one-line summary of up to 40 findings
+(rule, place, message). Never the repository. Files the config `exclude`s, and files that usually
+hold secrets (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.npmrc`,
+`.pypirc`, `credentials*`, `secrets.*`), are named in the file list but their content is not sent.
+Files git does not know yet are not in the diff. The answer is cached in `.provenflow/cache` like
+the other LLM answers, so a re-run of the same change costs nothing. `--llm` also turns on the
+analysis' own LLM assistance (see [LLM assistance, verified](#llm-assistance-verified)).
 
 ### Answers to reviews: `pflow feedback`
 
@@ -1148,6 +1179,7 @@ jobs:
 | `semgrep` / `cbmc` / `infer` | `true` / `false` / `false` | install the analyser on the runner |
 | `incremental` | `true` | keep each run in the Actions cache, and re-analyse only what a push changed |
 | `llm`, `llm-fixes` | none, `5` | also ask an LLM for fixes (verified like the others), e.g. `anthropic:claude-sonnet-5` |
+| `summary` | `false` | add the LLM's summary of the pull request and an intent check to the summary comment (needs `llm`); never a finding, never changes the result; sends the diff (cut at 40,000 characters), the title, description, linked issues and the findings' summaries ([what is sent](#summary-of-the-change-written-by-an-llm)) |
 | `anthropic-api-key`, `openai-api-key`, `openai-base-url` | none | the LLM's key: pass a secret, `${{ secrets.ANTHROPIC_API_KEY }}` |
 | `github-token` | the job's token | posts the review |
 

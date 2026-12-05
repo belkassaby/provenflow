@@ -34,6 +34,7 @@ export const OPTIONS = {
     baseline: { type: 'string' },
     'no-baseline': { type: 'boolean', default: false },
     'new-only': { type: 'boolean', default: false },
+    summary: { type: 'boolean' },
     mutate: { type: 'string' },
     test: { type: 'string' },
     max: { type: 'string' },

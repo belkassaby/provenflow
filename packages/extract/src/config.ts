@@ -152,6 +152,8 @@ export interface ReviewConfig {
     minAnswers?: number;
     /** Where a rule's findings go, whatever the verdicts say. */
     rules?: Record<string, 'inline' | 'summary'>;
+    /** Add a summary of the change written by the LLM (`--llm`) to the summary comment: never a finding, never gates. */
+    summary?: boolean;
 }
 
 export interface ChecksConfig {

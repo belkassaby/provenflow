@@ -7,6 +7,7 @@ import {
     baselineReference,
     baseOverrides,
     changedLines,
+    changeSummaryMarkdown,
     checkPayload,
     compareResults,
     compareWithReference,
@@ -105,13 +106,14 @@ export async function reviewCommand(dir: string, values: Values): Promise<number
         baseline: values['no-baseline'] ? false : values.baseline,
         mutate: values.mutate ? Number(values.mutate) : 0,
         mutationTest: values.test,
-        failOn: failOnLevel(values)
+        failOn: failOnLevel(values),
+        summary: values.summary
     });
     clearProgress();
     if (values.state) writeState(values.state, run.result.previous);
     const placed = placeFindings(run.relevant, readFeedback(resolve(dir), run.config.review?.feedback), run.config.review);
     const comments = run.changed ? reviewComments(placed.inline, run.changed, projectReader(resolve(dir))) : [];
-    const body = `${reviewSummary(run.result, run.relevant, comments.length, run.base, run.extras)}${placementMarkdown(placed.summary)}`;
+    const body = `${reviewSummary(run.result, run.relevant, comments.length, run.base, run.extras)}${placementMarkdown(placed.summary)}${run.summary ? changeSummaryMarkdown(run.summary) : ''}`;
     console.log(body);
     if (run.result.incremental) console.log(`\n(Incremental: ${run.result.incremental.changed.length} file(s) changed since the last run of this pull request.)`);
     if (!values.quiet) console.log(formatFindings({ ...run.result, findings: run.relevant }, 'warning'));

@@ -329,6 +329,7 @@ December 2026.
 | 25 | Platforms | VS Code extension: findings on save, verified fixes as quick fixes | the CLI | done (`packages/vscode`), not published to the Marketplace |
 | 26 | Platforms | Every verified fix of a run as one pull request | quick fixes, LLM fixes | done (`pflow fix-pr`, Action `fix-pr`) |
 | 27 | Feedback | Quality trends across runs and across an owner's projects | measures of each run | done (`pflow trends`, report.md) |
+| 28 | Review | An opt-in summary of the pull request by the LLM, grouped by area, with an intent check against its title, description and linked issues and the findings each change relates to; labelled as the LLM's, never a finding, never gating | the LLM providers and cache, the summary comment | done (`review-summary.ts`, `--summary`, Action `summary`) |
 
 The per-language standards behind items 6 and 14 are in [coding-standards.md](coding-standards.md).
 
@@ -343,7 +344,9 @@ A sensible default for agent-written code, comparable to SonarQube's "Sonar way 
 
 - **An LLM verdict as the pass/fail signal.** LLM judges are random and sensitive to input order
   (CodeJudgeBench). The LLM stays where it is today: it proposes values, properties, fixes and
-  now rules, and a deterministic check decides.
+  now rules, and a deterministic check decides. The opt-in summary of a pull request (item 28)
+  is a summary, not a verdict: it is labelled as the LLM's, adds no finding and never changes the
+  result of the check.
 - **Readability scores and the Maintainability Index as gates.** They correlate weakly with
   developers' judgements, or have no sound basis (section 3.3). Complexity and naming findings
   are reported on the specific function and identifier instead.
