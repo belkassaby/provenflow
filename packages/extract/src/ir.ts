@@ -293,6 +293,14 @@ export interface TaintFlowFact {
     steps: TaintStepFact[];
 }
 
+/** A bug pattern a front end found with type information: a promise left floating, for…in over an array. */
+export interface IssueFact {
+    rule: string;
+    loc: Location;
+    /** The code, as written. */
+    text: string;
+}
+
 export interface Facts {
     root: string;
     files: string[];
@@ -309,6 +317,8 @@ export interface Facts {
     declaredMachines: DeclaredMachineFact[];
     /** Untrusted data reaching sinks (first-party taint analysis). */
     taintFlows: TaintFlowFact[];
+    /** Bug patterns found with type information (TypeScript), reported by the practice checks. */
+    issues: IssueFact[];
     /** Problems of the front ends themselves (parse errors, missing python3). */
     notes: string[];
 }
@@ -329,6 +339,7 @@ export function emptyFacts(root: string): Facts {
         functions: [],
         declaredMachines: [],
         taintFlows: [],
+        issues: [],
         notes: []
     };
 }
@@ -350,6 +361,7 @@ export function mergeFacts(a: Facts, b: Facts): Facts {
         functions: [...a.functions, ...b.functions],
         declaredMachines: [...a.declaredMachines, ...b.declaredMachines],
         taintFlows: [...a.taintFlows, ...b.taintFlows],
+        issues: [...(a.issues ?? []), ...(b.issues ?? [])],
         notes: [...a.notes, ...b.notes]
     };
 }

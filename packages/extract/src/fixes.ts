@@ -14,7 +14,9 @@
  *     explicit cases that do what the code did for them before (nothing);
  *   - stale-write-after-await: re-check the state just before the write;
  *   - resource-leak: release the previous resource before acquiring a new
- *     one, and add a dispose method that releases it.
+ *     one, and add a dispose method that releases it;
+ *   - the bug rules with a mechanical fix (quality/bugs.ts): Number.isNaN for
+ *     a NaN comparison, === for ==, a radix for parseInt, yaml.safe_load, …
  */
 import { readFileSync } from 'node:fs';
 import { isApplied } from '@provenflow/language';
@@ -22,6 +24,7 @@ import { join } from 'node:path';
 import { CONFIG_FILE, type ProvenflowConfig } from './config.js';
 import type { Facts, ResourceKind } from './ir.js';
 import { modelToPflow, type ExtractedModel, type Finding, type ModelChange, type PatchFile } from './models.js';
+import { bugEdit, FIXABLE_BUGS } from './quality/bugs.js';
 import { deleteLinesEdit, rethrowEdit } from './quality/practices.js';
 import type { SpecVerdict } from './verify.js';
 
@@ -188,7 +191,8 @@ const QUICK_FIXES: Record<string, (f: Finding, ctx: FixContext) => Proposal | un
     'stale-write-after-await': inFile((f, text, ctx) => recheckAfterAwait(f, ctx.facts, text)),
     'resource-leak': inFile((f, text, ctx) => releaseResource(f, ctx.facts, ctx.models, text)),
     'empty-catch': inFile(practiceFix),
-    'commented-out-code': inFile(practiceFix)
+    'commented-out-code': inFile(practiceFix),
+    ...Object.fromEntries(FIXABLE_BUGS.map(rule => [rule, inFile(bugFix)]))
 };
 
 export function quickFixes(findings: Finding[], facts: Facts, models: ExtractedModel[], read: (file: string) => string | undefined, config: ProvenflowConfig = {}): Proposal[] {
@@ -208,6 +212,13 @@ function practiceFix(f: Finding, text: string): Proposal | undefined {
         ? 'Deletes the commented-out lines: version control keeps the old code (The Pragmatic Programmer, Topic 3: Software Entropy).'
         : 'Rethrows the caught error instead of dropping it: crash early, where the problem is (The Pragmatic Programmer, Topic 24: Dead Programs Tell No Lies). If the error is expected here, handle it instead, or keep the block and say why in a comment.';
     return { finding: f, edits: [{ file: f.loc.file, ...edit }], explanation, by: 'quick fix' };
+}
+
+/** The mechanical fix of a bug rule (quality/bugs.ts): Number.isNaN for a NaN comparison, a radix for parseInt, … */
+function bugFix(f: Finding, text: string): Proposal | undefined {
+    const edit = bugEdit(f, text);
+    if (!edit || !f.loc) return undefined;
+    return { finding: f, edits: [{ file: f.loc.file, search: edit.search, replace: edit.replace }], explanation: edit.explanation, by: 'quick fix' };
 }
 
 /** Declares the state(s) the machine cannot leave as final in provenflow.config.json (keeping the other final states). */

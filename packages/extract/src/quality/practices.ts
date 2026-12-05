@@ -47,7 +47,7 @@ function practiceFinding(f: Omit<Finding, 'category' | 'severity' | 'source'> & 
 }
 
 /** The innermost function around each line. */
-function innermostFunctions(functions: FunctionFact[]): Map<number, FunctionFact> {
+export function innermostFunctions(functions: FunctionFact[]): Map<number, FunctionFact> {
     const owner = new Map<number, FunctionFact>();
     for (const fn of [...functions].sort((a, b) => b.lines - a.lines)) {
         for (let line = fn.loc.line; line < fn.loc.line + Math.max(1, fn.lines); line++) owner.set(line, fn);

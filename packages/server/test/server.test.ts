@@ -287,7 +287,7 @@ describe('POST /api/extract (code base models)', () => {
         const url = await start(false);
         const { entries } = (await (await fetch(`${url}/api/catalogue`)).json()) as { entries: Array<{ id: string; kind: string; rules: string[]; example: { before: string } }> };
         expect(entries.map(e => e.id)).toEqual(expect.arrayContaining(['singleton', 'dry', 'law-of-demeter', 'magic-number']));
-        expect(entries.find(e => e.id === 'dead-programs-tell-no-lies')).toMatchObject({ kind: 'principle', rules: ['empty-catch'] });
+        expect(entries.find(e => e.id === 'dead-programs-tell-no-lies')).toMatchObject({ kind: 'principle', rules: ['empty-catch', 'lost-error-cause', 'return-in-finally', 'bare-except'] });
         const files = { 'src/load.ts': 'export function load(text: string): unknown {\n    try {\n        return JSON.parse(text);\n    } catch {}\n    return undefined;\n}\n\nexport function late(started: number): boolean {\n    return Date.now() - started > 86400;\n}\n' };
         const rules = async (checks: unknown) => ((await (await extract(url, { analyzers: false, files, quickFixes: 0, checks })).json()).findings as Array<{ rule: string; practice?: string }>).map(f => `${f.rule}:${f.practice}`);
         expect(await rules(undefined)).toContain('empty-catch:dead-programs-tell-no-lies');

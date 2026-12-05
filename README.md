@@ -47,10 +47,14 @@ AI-generated code base, or a pull request:
   owner's projects, in the terminal or as a static dashboard page (`--html`). The
   limits and naming rules of each language come from its style guide and main linter
   ([docs/coding-standards.md](docs/coding-standards.md));
-- the checks are a catalogue of 32 patterns and practices, each explained, with a before/after example,
+- the checks are a catalogue of 37 patterns and practices, each explained, with a before/after example,
   and selectable: design patterns (Singleton, Observer, Strategy...), principles from *The Pragmatic
-  Programmer* (DRY, Orthogonality, the Law of Demeter, Dead Programs Tell No Lies...) and
-  anti-patterns (God Class, Flag Argument, Commented-Out Code...)
+  Programmer* (DRY, Orthogonality, the Law of Demeter, Dead Programs Tell No Lies...) and others
+  (Await Every Promise, Use the Safe API), and anti-patterns (God Class, Flag Argument,
+  Commented-Out Code, Suspicious Comparison, Dead Code...). Among them, about 40 rules for common
+  bugs and unsafe API calls in TypeScript, JavaScript and Python: floating promises, comparisons
+  with NaN, unreachable code, mutable default arguments, `yaml.load`, `shell=True`, disabled TLS
+  verification...
   ([docs/patterns-and-practices.md](docs/patterns-and-practices.md)). In the editor, you choose the
   entries before the analysis, and the result shows each file's proposed edits combined into one
   before/after diff, each with its explanation;

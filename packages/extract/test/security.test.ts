@@ -119,6 +119,13 @@ describe('hardcoded secrets', () => {
         expect(looksRandom('config.json')).toBe(false);
     });
 
+    it('tells words from random values in linear time, even on a long near-match', () => {
+        const started = performance.now();
+        expect(looksRandom(`${'a'.repeat(40)}1-${'b'.repeat(40)}!`)).toBe(false); // repeated letters: low entropy
+        expect(performance.now() - started).toBeLessThan(100);
+        for (const words of ['abc', 'Abc', 'abcDef', 'AbcDefGhi', 'ABC', '123']) expect(looksRandom(`${words}-${words}`), words).toBe(false);
+    });
+
     it('reports secrets in tests and fixtures as notes', () => {
         const token = join2('gh', 'p_', random(36, 60));
         const findings = scan({ 'src/auth.test.ts': `const t = '${token}';\n`, 'test/fixtures/app/settings.py': `TOKEN = "${token}"\n` });

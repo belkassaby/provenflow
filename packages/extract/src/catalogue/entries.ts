@@ -381,9 +381,9 @@ export const PATTERNS_CATALOGUE: Practice[] = [
             before: `try {\n    config = JSON.parse(text);\n} catch {}\n`,
             after: `try {\n    config = JSON.parse(text);\n} catch (error) {\n    throw new Error(\`\${file} is not valid JSON: \${(error as Error).message}\`);\n}\n`
         },
-        checks: 'Finds empty handlers in every supported language: catch {}, except: pass, rescue with no body, if err != nil {}. Handlers holding a comment are taken as deliberate.',
-        rules: ['empty-catch'],
-        autoFix: 'Rethrows the caught error (raise in Python), for review: if the error is expected, handle it instead.',
+        checks: 'Finds empty handlers in every supported language: catch {}, except: pass, rescue with no body, if err != nil {}. Handlers holding a comment are taken as deliberate. In TypeScript, JavaScript and Python, also reports handlers that replace the caught error without keeping it as the cause, a return in a finally block (which discards the error), and Python\'s bare except:, which also catches Ctrl+C and sys.exit().',
+        rules: ['empty-catch', 'lost-error-cause', 'return-in-finally', 'bare-except'],
+        autoFix: 'Rethrows the caught error (raise in Python), for review: if the error is expected, handle it instead. Passes the caught error as the cause (new Error(message, { cause }), raise … from error), and catches Exception instead of everything.',
         sources: [pragmatic('Topic 24: Dead Programs Tell No Lies')],
         related: ['assertive-programming'],
         selected: true
@@ -402,8 +402,8 @@ export const PATTERNS_CATALOGUE: Practice[] = [
             before: `switch (shape.kind) {\n    case 'circle': return circleArea(shape);\n    case 'square': return squareArea(shape);\n} // 'triangle' falls through, returns undefined\n`,
             after: `switch (shape.kind) {\n    case 'circle': return circleArea(shape);\n    case 'square': return squareArea(shape);\n    case 'triangle': return triangleArea(shape);\n    default: { const unreachable: never = shape; throw new Error(\`Unknown shape \${unreachable}\`); }\n}\n`
         },
-        checks: 'Reports switches and if-chains over an enum or union type that miss values and have no default, with a verified fix adding the missing cases.',
-        rules: ['non-exhaustive-dispatch'],
+        checks: 'Reports switches and if-chains over an enum or union type that miss values and have no default, with a verified fix adding the missing cases. In TypeScript and JavaScript, also reports a case that runs into the next one without a comment saying it falls through.',
+        rules: ['non-exhaustive-dispatch', 'switch-fall-through'],
         autoFix: 'Adds the missing cases (verified by re-running the checks and the build).',
         sources: [pragmatic('Topic 25: Assertive Programming'), pragmatic('Topic 23: Design by Contract')],
         related: ['dead-programs-tell-no-lies', 'state'],
@@ -452,6 +452,55 @@ export const PATTERNS_CATALOGUE: Practice[] = [
         selected: true
     },
     {
+        id: 'await-every-promise',
+        name: 'Await Every Promise',
+        kind: 'principle',
+        summary: 'Every promise is awaited, returned, or given a handler for its rejection: none is left floating.',
+        problem: 'A call that returns a promise, used as a statement, starts work nobody waits for. The code after it runs before it is done, and when it fails the error becomes an unhandled rejection: logged at best, a crash of the Node process at worst, and never where the call was made. forEach with an async callback and an async Promise executor drop promises the same way, less visibly.',
+        solution: 'Await the promise (or return it to the caller, who awaits it). Run several at once with Promise.all. When work really should go on in the background, say so: end it with .catch handling the error, or mark it with void and a comment.',
+        use: 'For every call of an async function or of an API returning a promise.',
+        avoid: 'Fire-and-forget work whose failure truly does not matter (a best-effort log line) can be marked with void; that is a decision the code should state, not an accident.',
+        example: {
+            file: 'example.ts',
+            before: `async function checkout(cart: Cart) {\n    saveOrder(cart); // runs on its own; a failure is lost\n    cart.items.forEach(async item => {\n        await reserve(item); // forEach does not wait\n    });\n    return 'done';\n}\n`,
+            after: `async function checkout(cart: Cart) {\n    await saveOrder(cart);\n    await Promise.all(cart.items.map(item => reserve(item)));\n    return 'done';\n}\n`
+        },
+        checks: 'With the TypeScript type checker, reports calls whose value is a promise used as a statement without await, return, void, .catch or a rejection handler (tests left out); on the syntax tree, forEach with an async callback and new Promise with an async executor.',
+        rules: ['floating-promise', 'async-foreach', 'async-promise-executor'],
+        sources: [
+            { title: 'typescript-eslint', where: 'no-floating-promises, no-misused-promises', url: 'https://typescript-eslint.io/rules/no-floating-promises/' },
+            { title: 'ESLint', where: 'no-async-promise-executor', url: 'https://eslint.org/docs/latest/rules/no-async-promise-executor' },
+            pragmatic('Topic 24: Dead Programs Tell No Lies')
+        ],
+        related: ['dead-programs-tell-no-lies', 'shared-state'],
+        selected: true
+    },
+    {
+        id: 'use-the-safe-api',
+        name: 'Use the Safe API',
+        kind: 'principle',
+        summary: 'Where a library offers a safe and an unsafe way to do the same thing, call the safe one.',
+        problem: 'Many APIs keep an old or convenient form that is unsafe by default: yaml.load builds arbitrary objects, pickle runs code while loading, shell=True hands the command to a shell, mktemp returns a name another process can take, verify=False accepts any certificate, Math.random and random make guessable secrets, MD5 hashes passwords that brute force recovers, new Buffer hands out old memory, a timer given a string evaluates it. Each is one call that reads like the safe one.',
+        solution: 'Call the safe counterpart: yaml.safe_load, a data-only format, an argument list without a shell, mkstemp, verification with the right CA, crypto.getRandomValues or the secrets module, scrypt or Argon2, Buffer.from or Buffer.alloc, a function for the timer. Write regular expressions whose repetitions cannot match the same text in many ways.',
+        use: 'For every call of these APIs, whatever the data: the check is on the API, not on where the data comes from.',
+        avoid: 'Data that never crosses a trust boundary (a pickle the program wrote itself a moment ago, a test certificate in a test) may justify the unsafe form: suppress the finding in provenflow.config.json "ignore" with the reason.',
+        example: {
+            file: 'example.py',
+            before: `config = yaml.load(text)\nsubprocess.run(f"tar czf {name}.tgz {folder}", shell=True)\nsession_token = "".join(random.choice(ALPHABET) for _ in range(32))\nrequests.get(url, verify=False)\n`,
+            after: `config = yaml.safe_load(text)\nsubprocess.run(["tar", "czf", f"{name}.tgz", folder])\nsession_token = secrets.token_urlsafe(32)\nrequests.get(url, verify=CA_BUNDLE)\n`
+        },
+        checks: 'Patterns of API use, without following where the data comes from: in Python, yaml.load without a safe loader, pickle/marshal/shelve/dill loads, subprocess with shell=True, tempfile.mktemp, datetime.utcnow, verify=False and unverified SSL contexts; in TypeScript and JavaScript, new Buffer, timers given strings, rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0; in both, random numbers stored under a secret\'s name (token, password, salt, nonce), MD5 or SHA-1 next to a password, and regular expressions with nested quantifiers (ReDoS).',
+        rules: ['deprecated-buffer-constructor', 'string-timer', 'insecure-random', 'weak-password-hash', 'tls-verification-disabled', 'unsafe-yaml-load', 'unsafe-deserialization', 'subprocess-shell', 'insecure-temp-file', 'naive-utc-datetime', 'redos-regex'],
+        autoFix: 'Replaces new Buffer with Buffer.from or Buffer.alloc, and yaml.load with yaml.safe_load.',
+        sources: [
+            { title: 'OWASP Top 10 (2021)', where: 'A02 Cryptographic Failures, A08 Software and Data Integrity Failures', url: 'https://owasp.org/Top10/' },
+            { title: 'Bandit', where: 'B301 pickle, B306 mktemp, B324 hashlib, B501 verify=False, B506 yaml.load, B602 shell=True', url: 'https://bandit.readthedocs.io/en/latest/plugins/index.html' },
+            { title: 'Regular expression Denial of Service (OWASP)', where: 'ReDoS', url: 'https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS' }
+        ],
+        related: ['language-trap'],
+        selected: true
+    },
+    {
         id: 'naming-things',
         name: 'Naming Things',
         kind: 'principle',
@@ -465,8 +514,8 @@ export const PATTERNS_CATALOGUE: Practice[] = [
             before: `def GetUser(id):\n    ...\n\ndef get_order(id):\n    ...\n`,
             after: `def get_user(id):\n    ...\n\ndef get_order(id):\n    ...\n`
         },
-        checks: 'Infers the convention for each kind of name from the code (80% of at least 8 names), else applies the language\'s style guide, and reports names that do not fit, with the rename.',
-        rules: ['naming-convention'],
+        checks: 'Infers the convention for each kind of name from the code (80% of at least 8 names), else applies the language\'s style guide, and reports names that do not fit, with the rename. In Python, also reports names that hide a built-in in use everywhere (list, dict, str, len, sum, max, open…) as a variable, parameter or function.',
+        rules: ['naming-convention', 'builtin-shadowing'],
         sources: [pragmatic('Topic 44: Naming Things')],
         related: [],
         selected: true
@@ -650,6 +699,76 @@ export const PATTERNS_CATALOGUE: Practice[] = [
         rules: ['flag-argument'],
         sources: [{ title: 'FlagArgument (Martin Fowler, 2011)', where: 'bliki', url: 'https://martinfowler.com/bliki/FlagArgument.html' }, refactoring('Remove Flag Argument')],
         related: ['long-parameter-list'],
+        selected: true
+    },
+    {
+        id: 'language-trap',
+        name: 'Language Trap',
+        kind: 'anti-pattern',
+        summary: 'A construct that reads like one thing and does another: write the form that says what is meant.',
+        problem: 'Every language has constructs whose obvious reading is wrong. for…in over an array yields its indexes as strings; delete on an array leaves a hole; sort() compares numbers as strings; parseInt guesses the base; a mutable default argument is shared by every call; assert (x, "message") asserts a tuple, always true; an f-string without placeholders formats nothing. The code looks right in review, and works on the first example.',
+        solution: 'Use the construct made for the job: for…of, splice or filter, sort with a comparator, parseInt with a radix, None as the default and the value created inside, assert without parentheses, an f-string with its placeholders.',
+        use: 'Wherever one of these constructs appears.',
+        avoid: 'Rarely: when the unusual reading really is meant (sorting numeric codes as strings), say so in the code, or suppress the finding with a reason.',
+        example: {
+            file: 'example.py',
+            before: `def add(item, items=[]):\n    items.append(item)\n    assert (len(items) < 100, "too many")\n    return items\n`,
+            after: `def add(item, items=None):\n    if items is None:\n        items = []\n    items.append(item)\n    assert len(items) < 100, "too many"\n    return items\n`
+        },
+        checks: 'In TypeScript and JavaScript, with the type checker: for…in over an array, delete of an array element, sort() of numbers without a comparator; on the syntax tree, parseInt without a radix. In Python: mutable default arguments ([], {}, list(), dict(), set()…), assert on a tuple, f-strings without placeholders.',
+        rules: ['for-in-array', 'array-delete', 'numeric-sort-without-comparator', 'parseint-without-radix', 'mutable-default-argument', 'assert-on-tuple', 'fstring-without-placeholders'],
+        autoFix: 'Adds the radix 10 to parseInt, removes the parentheses of an asserted tuple, and drops the f of an f-string without placeholders.',
+        sources: [
+            { title: 'Effective Python, 2nd edition (Brett Slatkin, 2019)', where: 'Item 24: Use None and Docstrings to Specify Dynamic Default Arguments' },
+            { title: 'JavaScript: The Good Parts (Douglas Crockford, 2008)', where: 'Appendix A: Awful Parts, Appendix B: Bad Parts' },
+            { title: 'Pylint', where: 'W0102 dangerous-default-value, W0199 assert-on-tuple, W1309 f-string-without-interpolation', url: 'https://pylint.readthedocs.io/en/stable/user_guide/checkers/features.html' }
+        ],
+        related: ['suspicious-comparison', 'use-the-safe-api'],
+        selected: true
+    },
+    {
+        id: 'suspicious-comparison',
+        name: 'Suspicious Comparison',
+        kind: 'anti-pattern',
+        summary: 'A test whose result is fixed, or not what it reads as: compare the way the language means it.',
+        problem: 'Some comparisons cannot do what they say. x === NaN is always false; a.b === a.b is always true; typeof x === "strng" never matches; !x instanceof T negates x, not the test; if (done = true) assigns. Others depend on rules few remember: "" == 0 is true, "abc" is "abc" depends on the interpreter, == None and == True can be redefined by a class. The branch they guard runs always or never, and nobody notices.',
+        solution: 'Write the test the language means: Number.isNaN, the other operand that was meant, a typeof result that exists, !(x instanceof T), === instead of = or ==, is None in Python, == for values and is for identity.',
+        use: 'Wherever a comparison has one of these shapes.',
+        avoid: 'x !== x as a NaN test is correct but obscure: write Number.isNaN(x). In ORM queries (Model.x == None) the == builds SQL and is meant: those are left out.',
+        example: {
+            file: 'example.ts',
+            before: `if (price === NaN) return;\nif (!error instanceof HttpError) throw error;\nif (count == '') reset();\n`,
+            after: `if (Number.isNaN(price)) return;\nif (!(error instanceof HttpError)) throw error;\nif (count === 0) reset();\n`
+        },
+        checks: 'In TypeScript and JavaScript: comparisons with NaN, a value compared with itself, typeof compared with a string it never returns, a negated left operand of instanceof or in, an assignment as a whole condition, == or != against 0, \'\', \'0\', true, false or []. In Python: is with a literal, == None, == True or False, comparisons with float("nan") or math.nan.',
+        rules: ['nan-comparison', 'self-comparison', 'invalid-typeof', 'negated-instanceof', 'assignment-in-condition', 'loose-equality', 'literal-identity-comparison', 'none-equality', 'boolean-equality'],
+        autoFix: 'Number.isNaN for a NaN comparison or for x !== x, === for ==, parentheses around a negated instanceof, == for is with a literal, is None for == None.',
+        sources: [
+            { title: 'ESLint', where: 'use-isnan, no-self-compare, valid-typeof, no-unsafe-negation, no-cond-assign, eqeqeq', url: 'https://eslint.org/docs/latest/rules/' },
+            { title: 'PEP 8', where: 'Programming Recommendations: comparisons to singletons', url: 'https://peps.python.org/pep-0008/#programming-recommendations' }
+        ],
+        related: ['language-trap', 'dead-code'],
+        selected: true
+    },
+    {
+        id: 'dead-code',
+        name: 'Dead Code',
+        kind: 'anti-pattern',
+        summary: 'Code that can never run or never matters: delete it, or fix what it was meant to do.',
+        problem: 'Statements after a return, a second case with the same label, an object key given twice, a variable assigned to itself, an if whose branches are the same, a debugger statement left behind. Each is either noise readers must still read, or, more often, the visible trace of a bug: the code that was meant to run is not the code that runs.',
+        solution: 'Delete what cannot run (Remove Dead Code). Where the dead code shows a mistake (a duplicated key that was meant to be another, a self-assignment missing its source), fix the mistake instead.',
+        use: 'Wherever control cannot reach a statement or a value is overwritten before anything reads it.',
+        avoid: 'Function declarations after a return are hoisted and do run: they are not reported.',
+        example: {
+            file: 'example.ts',
+            before: `function label(kind: Kind) {\n    switch (kind) {\n        case 'open': return 'Open';\n        case 'open': return 'Reopened';\n    }\n    return 'Closed';\n    log(kind);\n}\n`,
+            after: `function label(kind: Kind) {\n    switch (kind) {\n        case 'open': return 'Open';\n        case 'reopened': return 'Reopened';\n    }\n    return 'Closed';\n}\n`
+        },
+        checks: 'On the syntax tree of TypeScript and JavaScript, and on the statements of Python: statements after return, throw, break or continue, self-assignments, debugger statements and breakpoint() calls; in TypeScript and JavaScript also duplicate object keys, duplicate case labels and conditions whose branches are identical.',
+        rules: ['unreachable-code', 'self-assignment', 'duplicate-key', 'duplicate-case', 'identical-branches', 'debugger-statement'],
+        autoFix: 'Deletes unreachable statements and debugger statements.',
+        sources: [refactoring('Remove Dead Code'), pragmatic('Topic 3: Software Entropy (Don\'t Live with Broken Windows)')],
+        related: ['commented-out-code', 'suspicious-comparison'],
         selected: true
     },
     {

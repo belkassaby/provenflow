@@ -94,8 +94,9 @@ const BARE_VALUES = /(^|\/)\.env(\.[\w-]+)?$|\.(properties|ini|cfg|conf|ya?ml|en
 export function looksRandom(value: string): boolean {
     if (isPlaceholder(value) || /^(https?:|\.{0,2}\/|[\w-]+\.[a-z]{2,4}$)/i.test(value)) return false;
     const parts = value.split(/[^A-Za-z0-9]+/).filter(Boolean);
-    // Words: lower case, or capitalised (CamelCase), joined by punctuation; or numbers.
-    if (parts.every(part => /^([A-Z]?[a-z]+)+$|^[A-Z]+$|^\d+$/.test(part))) return false;
+    // Words: lower case, or capitalised (CamelCase), joined by punctuation; or numbers. Each capital
+    // starts a word, so the pattern cannot split a run of letters in more than one way (no ReDoS).
+    if (parts.every(part => /^[A-Z]?[a-z]+(?:[A-Z][a-z]+)*$|^[A-Z]+$|^\d+$/.test(part))) return false;
     if (parts.every(part => /^[A-Za-z]+$|^\d+$/.test(part))) return value.length >= 20 && entropy(value) >= 4;
     const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(c => c.test(value)).length;
     return classes >= 2 && entropy(value) >= 3;

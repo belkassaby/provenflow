@@ -94,8 +94,8 @@ function secureUrl(value: unknown, name: string): string {
     let url: URL;
     try {
         url = new URL(raw);
-    } catch {
-        throw new Error(`${name} is not an address: ${raw}`);
+    } catch (error) {
+        throw new Error(`${name} is not an address: ${raw}`, { cause: error });
     }
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname))) throw new Error(`${name} must be an https address (http only on localhost): ${raw}`);
     return raw.replace(/\/+$/, '');

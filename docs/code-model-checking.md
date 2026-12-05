@@ -919,19 +919,20 @@ pflow mutate . --base origin/main --max 20          # or: pflow review . --base 
 
 ## Patterns and practices: the catalogue
 
-The checks above are grouped into a catalogue of 32 entries that can be read and selected
+The checks above are grouped into a catalogue of 37 entries that can be read and selected
 ([patterns-and-practices.md](patterns-and-practices.md) has every entry in full; `pflow catalogue`
 prints it):
 
 - **design patterns** (10, from the Gang of Four): Singleton, Observer, Factory, Strategy, Builder,
   Adapter, Decorator, State, Command and Facade. Each is recognised in the code and its breakings are
   reported.
-- **principles** (13, most from *The Pragmatic Programmer*, 20th anniversary edition): DRY,
+- **principles** (15, most from *The Pragmatic Programmer*, 20th anniversary edition): DRY,
   Orthogonality, the Law of Demeter, Tell Don't Ask, No Global Data, Transforming Programming,
   Inheritance Tax, Dead Programs Tell No Lies, Assertive Programming, Finish What You Start, Shared
-  State Is Incorrect State, Naming Things and Test to Code.
-- **anti-patterns** (9, code smells): God Class, Long Function, Long Parameter List, Complex
-  Function, Arrow Code, Cyclic Dependency, Commented-Out Code, Flag Argument and Magic Number.
+  State Is Incorrect State, Await Every Promise, Use the Safe API, Naming Things and Test to Code.
+- **anti-patterns** (12, code smells and bug patterns): God Class, Long Function, Long Parameter
+  List, Complex Function, Arrow Code, Cyclic Dependency, Commented-Out Code, Flag Argument, Language
+  Trap, Suspicious Comparison, Dead Code and Magic Number.
 
 Each entry follows the narrative form of Martin Fowler's
 [Writing Software Patterns](https://martinfowler.com/articles/writingPatterns.html):
@@ -953,6 +954,9 @@ added with the catalogue are found in the text of the code, in every supported l
 | `train-wreck` | Law of Demeter | info | a chain reaching through 3 objects or more (`order.customer.address.country.zone()`), apart from fluent calls and namespaces | |
 | `flag-argument` | Flag Argument | info | a boolean parameter, apart from setters, toggles, predicates and constructors | |
 | `magic-number` | Magic Number | info | numbers not named where they appear (off by default) | |
+
+The rules for common bugs and unsafe API calls in TypeScript, JavaScript and Python have their own
+table, [below](#bug-and-unsafe-api-rules).
 
 **Selecting entries.** All entries but Magic Number are checked by default. `checks` in
 provenflow.config.json changes that:
@@ -985,6 +989,58 @@ sent with the analysis. The review then has two more tabs:
     or a draft at the right place, and **LLM edit** asks the configured LLM. Both are verified like
     every proposed change.
   - **Apply** writes the combined file.
+
+### Bug and unsafe-API rules
+
+Common correctness bugs and unsafe API calls, for TypeScript, JavaScript and Python (test files left
+out). TypeScript and JavaScript are checked on the syntax tree, and with the type checker for the
+rules marked *typed*; Python on its statements, without python3. The security rules are patterns of
+API use: whether untrusted input reaches the call is not followed. Each rule belongs to a catalogue
+entry, so `checks` selects them by entry.
+
+| rule | entry | severity | language | when | automatic fix |
+| --- | --- | --- | --- | --- | --- |
+| `floating-promise` | Await Every Promise | warning | TS/JS, typed | a call returning a promise, as a statement, without `await`, `return`, `void`, `.catch` or `.then(…, onRejected)` | |
+| `async-foreach` | Await Every Promise | warning | TS/JS | `forEach(async …)` | |
+| `async-promise-executor` | Await Every Promise | warning | TS/JS | `new Promise(async …)` | |
+| `deprecated-buffer-constructor` | Use the Safe API | warning | TS/JS | `new Buffer(…)` | `Buffer.alloc` / `Buffer.from` |
+| `string-timer` | Use the Safe API | warning | TS/JS | `setTimeout`, `setInterval` or `setImmediate` given a string | |
+| `insecure-random` | Use the Safe API | warning | both | `Math.random()` or `random.*` stored under a secret's name (token, password, salt, nonce, otp, API key, session id) | |
+| `weak-password-hash` | Use the Safe API | warning | both | `createHash('md5'/'sha1')`, `hashlib.md5`/`sha1` next to a password | |
+| `tls-verification-disabled` | Use the Safe API | warning | both | `rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED = '0'`, `verify=False`, `check_hostname = False`, `ssl.CERT_NONE`, `ssl._create_unverified_context` | |
+| `redos-regex` | Use the Safe API | warning | both | a regular expression repeating a group of repeated parts, `(a+)+`, `(\w+\s?)*` | |
+| `unsafe-yaml-load` | Use the Safe API | warning | Python | `yaml.load` without a safe loader | `yaml.safe_load` |
+| `unsafe-deserialization` | Use the Safe API | warning | Python | `pickle`, `cPickle`, `dill`, `marshal` loads, `shelve.open`, `jsonpickle.decode` | |
+| `subprocess-shell` | Use the Safe API | warning | Python | `subprocess.run`/`call`/`Popen`/`check_*` with `shell=True` | |
+| `insecure-temp-file` | Use the Safe API | warning | Python | `tempfile.mktemp()` | |
+| `naive-utc-datetime` | Use the Safe API | info | Python | `datetime.utcnow()`, `utcfromtimestamp()` | |
+| `for-in-array` | Language Trap | warning | TS/JS, typed | `for…in` over an array | |
+| `array-delete` | Language Trap | warning | TS/JS, typed | `delete` of an array element | |
+| `numeric-sort-without-comparator` | Language Trap | warning | TS/JS, typed | `sort()` of numbers without a comparator | |
+| `parseint-without-radix` | Language Trap | info | TS/JS | `parseInt(text)` | adds `, 10` |
+| `mutable-default-argument` | Language Trap | warning | Python | a default of `[]`, `{}`, `list()`, `dict()`, `set()`… | |
+| `assert-on-tuple` | Language Trap | error | Python | `assert (condition, "message")` | removes the parentheses |
+| `fstring-without-placeholders` | Language Trap | info | Python | `f"…"` with no `{…}` | drops the `f` |
+| `nan-comparison` | Suspicious Comparison | warning | both | `x === NaN`, `x == float("nan")`, `x == math.nan` | `Number.isNaN` |
+| `self-comparison` | Suspicious Comparison | info | TS/JS | `a.b === a.b`; `x !== x` is a hidden NaN test | `Number.isNaN(x)` for `x !== x` (the same result) |
+| `invalid-typeof` | Suspicious Comparison | error | TS/JS | `typeof x === 'strng'` | |
+| `negated-instanceof` | Suspicious Comparison | error | TS/JS | `!x instanceof T`, `!key in object` | `!(x instanceof T)` |
+| `assignment-in-condition` | Suspicious Comparison | warning | TS/JS | `if (a = b)` (a second pair of parentheses says it is meant) | |
+| `loose-equality` | Suspicious Comparison | info | TS/JS | `==` or `!=` against `0`, `''`, `'0'`, `true`, `false`, `[]` | `===` / `!==` |
+| `literal-identity-comparison` | Suspicious Comparison | warning | Python | `x is "a"`, `x is not 1` | `==` / `!=` |
+| `none-equality` | Suspicious Comparison | info | Python | `== None`, `!= None` (not in ORM `filter`/`where` calls) | `is None` / `is not None` |
+| `boolean-equality` | Suspicious Comparison | info | Python | `== True`, `== False` (not in ORM calls) | |
+| `unreachable-code` | Dead Code | warning | both | statements after `return`, `throw`/`raise`, `break` or `continue` (hoisted declarations apart) | deletes them |
+| `self-assignment` | Dead Code | warning | both | `x = x`, `this.a = this.a` | |
+| `duplicate-key` | Dead Code | warning | TS/JS | a key given twice in one object literal | |
+| `duplicate-case` | Dead Code | warning | TS/JS | a `case` label given twice in one `switch` | |
+| `identical-branches` | Dead Code | warning | TS/JS | `if`/`else` or `?:` with the same code in both branches | |
+| `debugger-statement` | Dead Code | warning | both | `debugger;`, `breakpoint()`, `pdb.set_trace()` | deletes the line |
+| `switch-fall-through` | Assertive Programming | warning | TS/JS | a non-empty `case` running into the next without `break`, `return`, `throw` or a `// falls through` comment | |
+| `lost-error-cause` | Dead Programs Tell No Lies | info | both | a handler throwing a new error without the caught one (`{ cause }`, `raise … from e`) | passes the cause |
+| `return-in-finally` | Dead Programs Tell No Lies | warning | both | `return` in a `finally` block | |
+| `bare-except` | Dead Programs Tell No Lies | warning | Python | `except:` | `except Exception:` |
+| `builtin-shadowing` | Naming Things | info | Python | a variable, parameter or function named `list`, `dict`, `str`, `len`, `sum`, `max`, `open`… (class attributes apart) | |
 
 ## How it works
 

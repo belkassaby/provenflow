@@ -1183,6 +1183,13 @@
       "message": "checkConformance is 75 lines long (limit 50)."
     },
     {
+      "rule": "lost-error-cause",
+      "subject": "parseTrace",
+      "file": "packages/language/src/conformance.ts",
+      "count": 1,
+      "message": "`throw new Error(`Line ${i + 1} is not valid JSON.`);` replaces the caught error without keeping it: its message and stack are lost (Python shows it as \"during handling\", not as the cause)."
+    },
+    {
       "rule": "cognitive-complexity",
       "subject": "exportXState",
       "file": "packages/language/src/framework-export.ts",

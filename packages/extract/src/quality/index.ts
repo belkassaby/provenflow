@@ -17,6 +17,7 @@ import type { CouplingMetrics } from './coupling.js';
 import type { OwnershipMetrics } from './ownership.js';
 import { analyseDuplication, functionLabel, type Clone } from './duplication.js';
 import { namingFindings, type Convention } from './naming.js';
+import { bugFindings, subjectsBy } from './bugs.js';
 import { practiceFindings } from './practices.js';
 import { STANDARDS } from './standards.js';
 import { codeLines, isGenerated, tokenize, type Token } from './tokens.js';
@@ -30,6 +31,7 @@ export { DEFAULT_CHURN_MONTHS, readChurn, type Churn, type GitCommit } from './c
 export { DEFAULT_INACTIVE_MONTHS, type FileOwnership, type ModuleOwnership, type OwnershipMetrics } from './ownership.js';
 export { DEFAULT_COUPLING, type CoupledPair, type CouplingMetrics } from './coupling.js';
 export { deleteLinesEdit, rethrowEdit, uniqueEdit } from './practices.js';
+export { BUG_RULES, bugEdit, FIXABLE_BUGS } from './bugs.js';
 
 export interface QualityMetrics {
     files: number;
@@ -127,7 +129,9 @@ export function analyseQuality(facts: Facts, config: ProvenflowConfig, read: (fi
     findings.push(...naming.findings);
 
     // Practices and code smells (empty handlers, commented-out code, train wrecks, flag arguments, magic numbers)
-    findings.push(...practiceFindings(sourceFiles.map(file => ({ file, text: texts.get(file)!, tokens: tokens.get(file)! })), functions));
+    // and correctness bugs and unsafe API uses (TypeScript, JavaScript, Python)
+    const practiceSources = sourceFiles.map(file => ({ file, text: texts.get(file)!, tokens: tokens.get(file)! }));
+    findings.push(...practiceFindings(practiceSources, functions), ...bugFindings(practiceSources, facts.issues ?? [], subjectsBy(functions)));
 
     // Dependencies
     if (config.dependencies !== false) findings.push(...dependencyFindings(facts, skip));
