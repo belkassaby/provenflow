@@ -304,7 +304,7 @@ December 2026.
 | --- | --- | --- | --- | --- |
 | 1 | Foundation | Finding identity by rule, subject, file and enclosing symbol; SARIF `partialFingerprints` and rule metadata | `findingKey`, `report.ts` | done (`report-formats.ts`) |
 | 2 | Foundation | Baseline file that can only shrink (`pflow baseline`, `--update`); new-code gating against the base's findings (`--new-only`), with measures that may not rise | the incremental state, `review.ts` | done (`gate.ts`, `review-run.ts`) |
-| 3 | Foundation | Faster Action, SHA-pinned actions, `merge_group`, release provenance, SECURITY.md, Scorecard | `action.yml`, workflows | done, except signed releases with provenance: the Action caches its build instead of shipping a prebuilt bundle |
+| 3 | Foundation | Faster Action, SHA-pinned actions, `merge_group`, release provenance, SECURITY.md, Scorecard | `action.yml`, workflows | done (`release.yml`: npm tarballs, .vsix, JetBrains zip and checksums with SLSA build provenance through Sigstore, attached to the tag's release; the Action caches its build instead of shipping a prebuilt bundle) |
 | 4 | Quality | Clone detection: hashed token windows with names and numbers normalised (Type-1/2), 100 tokens over 10 lines | the front ends | done (`quality/duplication.ts`) |
 | 5 | Quality | "An existing helper already does this": token-bag overlap between functions (Type-3), naming the existing one and whether the layer rules allow importing it | layer rules | done (`similar-function`; `find_existing_code` for agents) |
 | 6 | Quality | Cognitive Complexity and nesting per function, in every front end; findings on functions a change makes worse | `paradigm.ts` limits | done |

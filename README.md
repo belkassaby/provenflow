@@ -747,6 +747,12 @@ cd packages/jetbrains && ./gradlew buildPlugin   # build/distributions/provenflo
 # Settings | Plugins | ⚙ → Install Plugin from Disk…
 ```
 
+Instead of building them, you can download them: each version tag attaches the npm package
+tarballs, the `.vsix`, the JetBrains zip and `SHA256SUMS.txt` to its
+[GitHub release](https://github.com/belkassaby/provenflow/releases), each with SLSA build
+provenance: `gh attestation verify <file> --repo belkassaby/provenflow`
+([Releases and their provenance](docs/code-model-checking.md#releases-and-their-provenance)).
+
 For development with live reload (Angular on :4200, API proxied to :3000):
 
 ```sh

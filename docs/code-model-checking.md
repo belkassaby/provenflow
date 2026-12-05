@@ -1553,6 +1553,38 @@ step only gets when its `env` maps it:
 The whole pipeline is in `examples/ci/azure-pipelines.yml`. The project's build service needs
 **Contribute to pull requests** on the repository (Project settings > Repositories > Security).
 
+## Releases and their provenance
+
+A version tag (`v0.2.1`) runs `.github/workflows/release.yml`. It checks that the tag names the
+version of every package, builds what a release ships, and attaches it to the GitHub release of the
+tag:
+- the npm packages, as `npm pack` writes them: `provenflow-language-<version>.tgz`,
+  `provenflow-extract-<version>.tgz` and `provenflow-server-<version>.tgz` (the `pflow` CLI);
+- the VS Code extension, `provenflow-vscode-<version>.vsix`;
+- the JetBrains plugin, `provenflow-jetbrains-<version>.zip`;
+- `SHA256SUMS.txt`, the SHA-256 checksum of each.
+
+When the release does not exist yet, it is created with notes generated from the pull requests.
+When it exists, only its files are added or replaced; its notes stay as they were written.
+
+Every file, the checksums included, gets a **SLSA build provenance** attestation
+(`actions/attest-build-provenance`). It is signed through Sigstore with the workflow's identity and
+records the repository, the workflow, the tag and the commit it was built from. `desktop.yml` does
+the same for the desktop installers it builds on the tag. To verify a file you downloaded:
+
+```sh
+gh attestation verify provenflow-vscode-0.2.1.vsix --repo belkassaby/provenflow
+sha256sum -c SHA256SUMS.txt --ignore-missing      # or: shasum -a 256 -c SHA256SUMS.txt
+```
+
+`gh attestation verify` fails unless the file was built by a workflow of this repository. Add
+`--signer-workflow belkassaby/provenflow/.github/workflows/release.yml` to also require the release
+workflow.
+
+The npm packages are marked `"private": true`, so they are attached to the release and not
+published. The `npm` job publishes each package that is no longer private with
+`npm publish --provenance`, and only when the repository has an `NPM_TOKEN` secret.
+
 ## Trends over time: pflow trends
 
 Each `pflow extract`, and each analysis in the editor, adds a line of measures to the code base's
