@@ -165,6 +165,11 @@
   },
   "ignore": [
     {
+      "rule": "semgrep:js-hardcoded-secret",
+      "file": "packages/server/test/auth.test.ts",
+      "reason": "The sign-in tests run against an identity provider faked in the test, and its client secret, session secret and LLM key are made-up values that open nothing."
+    },
+    {
       "rule": "oop-mutates-foreign-object",
       "file": "packages/vscode/src/extension.ts",
       "reason": "VS Code hands activate() its ExtensionContext so that the extension adds its disposables to context.subscriptions; VS Code disposes them when it deactivates the extension. That is the API, not a foreign object changed behind its owner's back."
