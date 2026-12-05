@@ -352,8 +352,8 @@ When the config declares a layer's style, these rules apply:
 
 ### Security, heap and memory safety: the analysers ProvenFlow drives
 
-ProvenFlow does not re-implement dataflow, heap or bounded model checking of code. It runs the
-established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
+ProvenFlow does not re-implement dataflow, heap or bounded model checking of code (its own
+check of [hardcoded secrets](#hardcoded-secrets) needs no tool). It runs the established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
 `ESBMC_PATH`, `CBMC_PATH`, `CODEQL_PATH`), and their findings go into the same report, review,
 fix and CI loop. Without them, a note says what installing each would add.
 
@@ -458,6 +458,57 @@ build), so allow a minute on large projects. ESBMC/CBMC check each C/C++ functio
 to 60 by default, 30 s each at most, four at a time); raise `unwind` for deeper loops, lower
 `maxFunctions` to go faster. CodeQL builds a database of the project first: minutes, which is
 why it is off by default.
+
+### Hardcoded secrets
+
+This security check is ProvenFlow's own: it runs in every analysis, with no tool to install, on
+every file of the project that git lists (source files, and also configuration; `exclude` applies,
+`include` does not, as it lists source files). Its findings are in the *security* category and go
+through the same report, review, SARIF, baseline and gate as the others; the SARIF rule links here.
+
+**Hardcoded secrets** (`hardcoded-secret`) in source code and configuration files (`.env`,
+`.properties`, `.ini`, YAML, JSON, TOML, XML, Terraform, shell scripts, `.npmrc`, PEM and key
+files; not Markdown, lockfiles, minified code or source maps):
+
+- tokens of a known format: AWS access key ids (`AKIA…`, `ASIA…`) and secret access keys (40
+  characters assigned to `aws_secret_access_key`), GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`,
+  `ghr_`, `github_pat_`), GitLab tokens (`glpat-` and the like), Slack tokens (`xoxb-`, `xoxp-`…)
+  and webhooks, Stripe live keys (`sk_live_`, `rk_live_`), Google API keys (`AIza…`), Anthropic and
+  OpenAI API keys, npm tokens, private keys in PEM blocks (`BEGIN … PRIVATE KEY` followed by the
+  key), JWTs whose header names a signing algorithm, and connection strings with a password
+  (`postgres://user:password@host`, MySQL, MongoDB, Redis, AMQP, SQL Server, FTP, SMTP, LDAP);
+- random-looking string literals assigned to a name that holds a secret: one that ends with
+  `password`, `passwd`, `pwd`, `secret`, `token`, `credentials`, `passphrase`, or with `api_key`,
+  `apiKey`, `private_key`, `access_key`, `secret_key`, `client_secret` and the like, in any case
+  style. "Random-looking" means at least 8 characters, no spaces, a Shannon entropy of at least 3
+  bits per character with at least two kinds of character (lower case, upper case, digits,
+  symbols), and not words joined by separators. In `.env`, properties, ini and YAML files, unquoted
+  values count too.
+
+Placeholders are not secrets: values containing `example`, `sample`, `changeme`, `placeholder`,
+`your_…`, `dummy`, `fake`, `mock`, `test`, `redacted`, `replace`, `todo`, `password`, `secret`,
+`xxxx`, `***`; templates (`${VAR}`, `{{ secrets.X }}`, `%(name)s`, `$VAR`, `<token>`); names of
+environment variables (`API_KEY_FROM_ENV`); values made of one repeated character or with a run
+such as `abcdef` or `123456`; the AWS documentation keys (`…EXAMPLE`); and connection strings to
+`localhost`, or whose password is the user name or a development default (`postgres`, `root`,
+`guest`…).
+
+A secret in a source or configuration file is an **error**. In test files and fixtures (`test/`,
+`*.test.ts`, `test_*.py`, `fixtures/`, `testdata/`, `mocks/`…) it is a **note**: such values are
+usually fakes, but a real credential there is just as exposed.
+
+**The secret is never printed.** Findings show its first four characters (two under 16 characters,
+none under 10) followed by `********`: `ghp_********`, `AKIA********`. That is all that
+reaches the report, SARIF, Code Quality, rdjson, the baseline and review comments. The fix:
+remove it from the code, read it from the environment or a secret store at run time, and rotate
+it, as it stays in the repository's history.
+
+The check is on by default; turn it off in `provenflow.config.json`, or silence a single finding
+with an `ignore` entry and its reason:
+
+```json
+"security": { "secrets": false }
+```
 
 ### Confirmed on the code
 
@@ -940,7 +991,8 @@ cycles and paradigm profiles.
   "baseline": "provenflow-baseline.json",
   "agents": { "failOn": "warning", "requireTests": true },
   "review": { "feedback": "provenflow-feedback.json", "minPrecision": 0.5, "minAnswers": 5, "rules": { "long-function": "inline" } },
-  "checks": { "skip": ["flag-argument"] }
+  "checks": { "skip": ["flag-argument"] },
+  "security": { "secrets": true }
 }
 ```
 
@@ -976,6 +1028,8 @@ cycles and paradigm profiles.
   summary of the change to the review (see [Summary of the change](#summary-of-the-change-written-by-an-llm)).
 - `checks` selects the entries of the [patterns and practices catalogue](#patterns-and-practices-the-catalogue)
   to check: `select` replaces the default selection, `skip` removes entries from it.
+- `security` turns ProvenFlow's own security checks on or off: `secrets` (hardcoded secrets), on
+  by default. See [Hardcoded secrets](#hardcoded-secrets).
 
 ## Code changes: quick fixes, review, apply
 

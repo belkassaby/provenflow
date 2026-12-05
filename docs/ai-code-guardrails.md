@@ -331,6 +331,7 @@ December 2026.
 | 27 | Feedback | Quality trends across runs and across an owner's projects, and a dashboard of them to publish | measures of each run | done (`pflow trends`, report.md, `pflow trends --html`: one static page with inline SVG charts, no script or network; `examples/ci/pages-dashboard.yml` for GitHub Pages) |
 | 28 | Review | An opt-in summary of the pull request by the LLM, grouped by area, with an intent check against its title, description and linked issues and the findings each change relates to; labelled as the LLM's, never a finding, never gating | the LLM providers and cache, the summary comment | done (`review-summary.ts`, `--summary`, Action `summary`) |
 | 29 | Platforms | The editor hosted for a team: OpenID Connect sign-in (PKCE), sessions with CSRF protection, roles (viewer, editor, admin) mapped from a group claim and checked on every API route | the server, `pflow serve` | done (`packages/server/src/auth/`, [desktop.md](desktop.md#hosting-the-editor-for-a-team)); one organisation per server, no multi-tenant hosted service |
+| 30 | Best practice | ProvenFlow's own security checks, part 1, with no external tool (until then security findings came only from Semgrep or CodeQL, when installed): hardcoded secrets (known token formats, random values assigned to secret names; masked in every output) | the findings pipeline, the file listing | done (`security/`: `hardcoded-secret`); infrastructure as code to come |
 
 The per-language standards behind items 6 and 14 are in [coding-standards.md](coding-standards.md).
 

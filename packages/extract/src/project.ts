@@ -32,7 +32,8 @@ import { analysePatterns, checkExpectations, declaredInCode, gradePatternFinding
 import { extractPython } from './python-frontend.js';
 import { analyseQuality, readChurn, type Churn, type QualityMetrics, type QualityResult } from './quality/index.js';
 import { selectFindings, selectionNotes, selectPatterns } from './catalogue/index.js';
-import { listSourceFiles, matchesAny, sourceFilter } from './scan.js';
+import { listProjectFiles, listSourceFiles, matchesAny, sourceFilter } from './scan.js';
+import { securityFindings, securityScanned } from './security/index.js';
 import { extractTreeSitter, TREE_SITTER_EXTENSIONS } from './treesitter/frontend.js';
 import { extractTypeScript } from './typescript-frontend.js';
 import { verifyModels, type Checker, type SpecVerdict } from './verify.js';
@@ -149,6 +150,7 @@ export async function extractProject(folder: string, options: ExtractOptions = {
         ...architecture.findings,
         ...paradigm.findings,
         ...quality.findings,
+        ...securityPhase(run),
         ...verification.findings,
         ...tools.findings,
         ...drift.findings
@@ -318,6 +320,13 @@ async function runInstalledAnalyzers(run: Run, facts: Facts, changedSources: str
     } finally {
         workspace?.dispose();
     }
+}
+
+/** ProvenFlow's own security checks (secrets), on every file of the project, not only its source files. */
+function securityPhase(run: Run): Finding[] {
+    const { root, config, options } = run;
+    const restored = [...(options.overrides ?? [])].filter(([, text]) => text.trim()).map(([f]) => f);
+    return securityFindings(listProjectFiles(root, config.exclude, restored).filter(securityScanned(config)), run.readFile, config);
 }
 
 /** Where the code base's own C4 model (workspace.dsl) and its code disagree; not for a proposed change or another version. */

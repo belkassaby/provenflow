@@ -35,6 +35,7 @@ export { applyEdits, combineVerifiedFixes, commitFiles, fixPullRequestBody, open
 export { appendHistory, commitsToBackfill, DEFAULT_HISTORY, historyEntry, historyPath, readHistory, recordRun, sparkline, trendsMarkdown, trendTable, type HistoryEntry } from './history.js';
 export { dashboardHtml, reportSummary, type DashboardOptions, type DashboardProject, type ReportSummary } from './dashboard.js';
 export { listSourceFiles } from './scan.js';
+export { maskSecret, securityFindings } from './security/index.js';
 export { CATALOGUE, catalogueMarkdown, practiceOf, selectedPractices, type Practice, type PracticeKind } from './catalogue/index.js';
 export { LANGUAGES } from './treesitter/frontend.js';
 export type { Checker, SpecVerdict } from './verify.js';

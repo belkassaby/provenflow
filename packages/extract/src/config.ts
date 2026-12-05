@@ -216,6 +216,12 @@ export interface HotspotsConfig {
     coupling?: boolean | CouplingConfig;
 }
 
+/** ProvenFlow's own security checks, which need no external tool (on by default). */
+export interface SecurityConfig {
+    /** Hardcoded secrets (known token formats, random values assigned to secret names) in source and configuration files. */
+    secrets?: boolean;
+}
+
 export interface ProvenflowConfig {
     include?: string[];
     exclude?: string[];
@@ -258,6 +264,8 @@ export interface ProvenflowConfig {
     checks?: ChecksConfig;
     /** Standards per language (typescript, python, java, kotlin, groovy, scala, c, cpp, c_sharp, go, rust, swift, ruby, php, r). */
     languages?: Partial<Record<Language, LanguageConfig>>;
+    /** ProvenFlow's own security checks: `secrets` (on by default; `false` turns it off). */
+    security?: SecurityConfig;
 }
 
 /** The size limits that apply to a file of a language: the language's own, then the project's, then the defaults. */

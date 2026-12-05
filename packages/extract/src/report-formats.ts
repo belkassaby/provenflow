@@ -36,7 +36,8 @@ const RULE_DOCS: Record<string, string> = {
     'vulnerable-dependency': '#dependency-risks-osv-licences',
     'malicious-dependency': '#dependency-risks-osv-licences',
     'dependency-licence': '#dependency-risks-osv-licences',
-    'dependency-licence-unknown': '#dependency-risks-osv-licences'
+    'dependency-licence-unknown': '#dependency-risks-osv-licences',
+    'hardcoded-secret': '#hardcoded-secrets'
 };
 
 function docsOf(f: Finding): string {
