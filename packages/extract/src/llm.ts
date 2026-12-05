@@ -51,7 +51,8 @@ export function cachedProvider(provider: LlmProvider, dir: string): LlmProvider 
 
 const SYSTEM = 'You analyse source code for a model checker. Answer with JSON only, no prose, exactly in the requested shape. Only state what the code shows; cite file and line for every claim.';
 
-function jsonIn(answer: string): unknown {
+/** The JSON of an LLM's answer (fenced or not); undefined when there is none. */
+export function jsonIn(answer: string): unknown {
     const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(answer);
     const text = fenced ? fenced[1] : answer.slice(answer.search(/[[{]/));
     try {

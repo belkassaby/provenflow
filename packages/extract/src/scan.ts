@@ -8,16 +8,26 @@ export const DEFAULT_EXCLUDE = ['**/node_modules/**', '**/dist/**', '**/out/**',
 const EXTENSIONS = /\.(ts|tsx|mts|cts|py|java|kts?|groovy|gradle|scala|sc|c|h|cpp|cc|cxx|hpp|hh|hxx|h\+\+|cs|go|rs|swift|rb|php|R|r)$/;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.angular', '.venv', 'venv', '__pycache__', '.provenflow', 'target', 'bin', 'obj', 'vendor', '.gradle', '.idea', 'cmake-build-debug', 'renv']);
 
-export function listSourceFiles(root: string, include: string[] = [], exclude: string[] = []): string[] {
-    const isSource = sourceFilter(include, exclude);
+/** JavaScript files: not read by the front ends, only by the taint analysis (minified bundles left out). */
+export const SCRIPT_EXTENSIONS = /(?<!\.min)\.(js|jsx|mjs|cjs)$/;
+
+/** `extensions`: which files count (default: the languages the front ends read). */
+export function listSourceFiles(root: string, include: string[] = [], exclude: string[] = [], extensions = EXTENSIONS): string[] {
+    const isSource = sourceFilter(include, exclude, extensions);
     return (gitFiles(root) ?? walk(root)).filter(isSource).sort();
 }
 
+/** Every file of the project, of any kind (configuration, Dockerfiles, workflows), and `extra` files, less the excluded ones. */
+export function listProjectFiles(root: string, exclude: string[] = [], extra: string[] = []): string[] {
+    const excluded = [...DEFAULT_EXCLUDE, ...exclude].map(globToRegExp);
+    return [...new Set([...(gitFiles(root) ?? walk(root)), ...extra])].filter(f => !excluded.some(re => re.test(f))).sort();
+}
+
 /** Whether a file is one of the project's source files: a known extension, included and not excluded. */
-export function sourceFilter(include: string[] = [], exclude: string[] = []): (file: string) => boolean {
+export function sourceFilter(include: string[] = [], exclude: string[] = [], extensions = EXTENSIONS): (file: string) => boolean {
     const excluded = [...DEFAULT_EXCLUDE, ...exclude].map(globToRegExp);
     const included = include.map(globToRegExp);
-    return f => EXTENSIONS.test(f) && !excluded.some(re => re.test(f)) && (included.length === 0 || included.some(re => re.test(f)));
+    return f => extensions.test(f) && !excluded.some(re => re.test(f)) && (included.length === 0 || included.some(re => re.test(f)));
 }
 
 function gitFiles(root: string): string[] | undefined {

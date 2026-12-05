@@ -121,7 +121,7 @@ export interface MutationConfig {
     timeoutSec?: number;
 }
 
-/** Stricter rules for lines written by coding agents (detected from commit trailers and Git AI notes). */
+/** Stricter rules for lines written by coding agents (detected from commit trailers, Git AI notes and Agent Trace records). */
 export interface AgentPolicyConfig {
     /** Severity at or above which findings on agent-written lines fail the check (default: warning). */
     failOn?: 'error' | 'warning' | 'info';
@@ -129,6 +129,8 @@ export interface AgentPolicyConfig {
     requireTests?: boolean;
     /** Extra author patterns (regular expressions) to recognise agents by. */
     authors?: string[];
+    /** Agent Trace records: files or folders, relative to the root (default `.agent-trace`); notes under refs/notes/agent-trace are read too. */
+    traces?: string[];
 }
 
 /**
@@ -152,6 +154,8 @@ export interface ReviewConfig {
     minAnswers?: number;
     /** Where a rule's findings go, whatever the verdicts say. */
     rules?: Record<string, 'inline' | 'summary'>;
+    /** Add a summary of the change written by the LLM (`--llm`) to the summary comment: never a finding, never gates. */
+    summary?: boolean;
 }
 
 export interface ChecksConfig {
@@ -168,6 +172,68 @@ export interface AdvisoriesConfig {
     private?: string[];
     /** The OSV API (default https://api.osv.dev). */
     url?: string;
+    /** Which licences the dependencies may have (no check unless `deny` or `allow` is given; read without the network). */
+    licenses?: LicensePolicy;
+}
+
+/**
+ * The dependencies' licences, as SPDX ids or globs ("GPL-*", "*-only"), compared without case. An SPDX
+ * expression is accepted when one side of each OR, and every side of each AND, is accepted.
+ */
+export interface LicensePolicy {
+    /** Licences never accepted. */
+    deny?: string[];
+    /** When given, the only licences accepted. */
+    allow?: string[];
+    /** Severity of `dependency-licence` findings (default error). */
+    severity?: 'error' | 'warning' | 'info';
+    /** Check development-only dependencies too (npm's `dev` packages; default false). */
+    dev?: boolean;
+}
+
+/** Who changed each file (from `git log`, `.mailmap` respected): main authors, knowledge at risk. */
+export interface OwnershipConfig {
+    /** Authors with no commit in this many months count as gone (default 3). */
+    inactiveMonths?: number;
+    /** Show "author 1", "author 2"... instead of the names git shows (default false). */
+    anonymous?: boolean;
+}
+
+/** Files that change in the same commits (change coupling). */
+export interface CouplingConfig {
+    /** Commits two files must share to count as coupled (default 5). */
+    minCommits?: number;
+    /** Shared commits over the mean of both files' commits, 0 to 1, from which they count as coupled (default 0.5). */
+    minConfidence?: number;
+    /** Commits changing more files than this are left out (default 50): mass renames and reformatting. */
+    maxFiles?: number;
+    /** Severity of coupled files in different layers or packages (default info). */
+    severity?: 'warning' | 'info';
+}
+
+/** Git history: hotspots over `months`, ownership and change coupling from the same commits (each on by default; `false` turns it off). */
+export interface HotspotsConfig {
+    months?: number;
+    ownership?: boolean | OwnershipConfig;
+    coupling?: boolean | CouplingConfig;
+}
+
+/** ProvenFlow's own security checks, which need no external tool (all on by default). */
+export interface SecurityConfig {
+    /** Hardcoded secrets (known token formats, random values assigned to secret names) in source and configuration files. */
+    secrets?: boolean;
+    /** Infrastructure as code: Dockerfiles, GitHub Actions workflows and composite actions, Terraform. */
+    iac?: boolean;
+    /** Taint analysis of TypeScript/JavaScript and Python: untrusted input reaching a dangerous sink in the same file (default true). */
+    taint?: boolean | TaintConfig;
+}
+
+export interface TaintConfig {
+    /**
+     * Also follow the command line and `input()` (default false): whoever runs the program controls
+     * them, so they matter for programs run on behalf of others (a CLI behind a web service, a setuid tool).
+     */
+    localSources?: boolean;
 }
 
 export interface ProvenflowConfig {
@@ -191,9 +257,9 @@ export interface ProvenflowConfig {
     /** `false` turns off the check that imported packages are declared and exist. */
     dependencies?: boolean;
     coverage?: CoverageConfig;
-    /** Hotspots: complexity weighed by the commits of the last `months` (default 12). `false` leaves git history out. */
-    hotspots?: { months?: number } | false;
-    /** Known vulnerabilities of the dependencies, from the OSV database (off by default: it sends package names and versions to osv.dev). */
+    /** Hotspots: complexity weighed by the commits of the last `months` (default 12), with ownership and change coupling. `false` leaves git history out. */
+    hotspots?: HotspotsConfig | false;
+    /** Known vulnerabilities of the dependencies, from the OSV database (off by default: it sends package names and versions to osv.dev), and their licences. */
     advisories?: AdvisoriesConfig;
     /** The code base's C4 model to compare with its code (default: docs/c4/workspace.dsl and the like); `false` turns the comparison off. */
     c4?: { model?: string } | false;
@@ -212,6 +278,8 @@ export interface ProvenflowConfig {
     checks?: ChecksConfig;
     /** Standards per language (typescript, python, java, kotlin, groovy, scala, c, cpp, c_sharp, go, rust, swift, ruby, php, r). */
     languages?: Partial<Record<Language, LanguageConfig>>;
+    /** ProvenFlow's own security checks: `secrets`, `iac` and `taint` (all on by default; `false` turns one off). */
+    security?: SecurityConfig;
 }
 
 /** The size limits that apply to a file of a language: the language's own, then the project's, then the defaults. */

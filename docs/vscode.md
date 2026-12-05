@@ -85,6 +85,21 @@ on a free port of 127.0.0.1 only, and stops with VS Code. The editor needs a bui
 `packages/app` (`npm run build`). Checking a model needs nuXmv (`NUXMV_PATH`), as in the other
 versions of the editor.
 
+## Install
+
+Search for **ProvenFlow** in the Extensions view, once the extension is published:
+- [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=belkassaby.provenflow-vscode),
+  for VS Code (`code --install-extension belkassaby.provenflow-vscode`);
+- [Open VSX](https://open-vsx.org/extension/belkassaby/provenflow-vscode), for VSCodium, Cursor,
+  Windsurf, Gitpod and the other editors that use it.
+
+Each [GitHub release](https://github.com/belkassaby/provenflow/releases) also has the `.vsix`, with
+SLSA build provenance (`gh attestation verify provenflow-vscode-<version>.vsix --repo
+belkassaby/provenflow`). Install it with `code --install-extension provenflow-vscode-<version>.vsix`,
+or **Extensions view → ⋯ → Install from VSIX…**.
+
+The extension runs `pflow`, which it doesn't include (see [Which pflow it runs](#which-pflow-it-runs)).
+
 ## Install from source
 
 The extension needs a built `pflow`: in this repository, or in the project you open.
@@ -204,6 +219,27 @@ The fixes and the checks run in the editor's server (`pflow serve`, started when
 LLM keys of its settings. The first one in a folder analyses the folder; the next ones reuse that
 analysis until a file changes, and then redo only the changed files. The changes under review live
 in memory (the `provenflow-fix:` scheme) until they are applied or discarded.
+
+## Publishing
+
+A version tag publishes the extension (`.github/workflows/release.yml`). The `packages` job builds
+the `.vsix` once, with this page as its Marketplace README and links to the docs of the tag. The
+release job attests it and attaches it to the GitHub release. Then two jobs publish that same file:
+
+| Job | Command | Secret (Settings → Secrets and variables → Actions) |
+| --- | --- | --- |
+| Visual Studio Marketplace | `vsce publish --packagePath <vsix>` | `VSCE_PAT`: an Azure DevOps personal access token, scope **Marketplace → Manage**, for all accessible organisations |
+| Open VSX | `ovsx publish <vsix>` | `OVSX_PAT`: an access token from your open-vsx.org account settings |
+
+Each job is skipped when its secret is missing, so forks and repositories without the secrets still
+release. Before the first publication:
+- create the publisher `belkassaby` (the `publisher` of `packages/vscode/package.json`) at
+  <https://marketplace.visualstudio.com/manage>, with the account that owns the token;
+- on Open VSX, sign the publisher agreement and create the namespace once:
+  `npx ovsx create-namespace belkassaby -p <token>`.
+
+The version is the one in `packages/vscode/package.json`. The release workflow fails when it differs
+from the tag, and both marketplaces refuse a version they already have.
 
 ## Development
 

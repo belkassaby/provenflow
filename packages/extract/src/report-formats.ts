@@ -31,6 +31,26 @@ const CATEGORY_DOCS: Record<Category, string> = {
     practice: '#patterns-and-practices-the-catalogue'
 };
 
+/** Rules documented apart from the rest of their category. */
+const RULE_DOCS: Record<string, string> = {
+    'vulnerable-dependency': '#dependency-risks-osv-licences',
+    'malicious-dependency': '#dependency-risks-osv-licences',
+    'dependency-licence': '#dependency-risks-osv-licences',
+    'dependency-licence-unknown': '#dependency-risks-osv-licences',
+    'hardcoded-secret': '#secrets-and-infrastructure-as-code'
+};
+
+/** Families of rules documented in a section of their own. */
+const RULE_PREFIX_DOCS: Array<[string, string]> = [
+    ['iac-', '#secrets-and-infrastructure-as-code'],
+    ['taint-', '#taint-analysis']
+];
+
+function docsOf(f: Finding): string {
+    const anchor = RULE_PREFIX_DOCS.find(([prefix]) => f.rule.startsWith(prefix))?.[1] ?? RULE_DOCS[f.rule];
+    return `${DOCS}${anchor ?? CATEGORY_DOCS[f.category]}`;
+}
+
 /** A finding's identity across runs (rule, subject, file: no line), hashed. */
 export function fingerprint(f: Finding): string {
     return createHash('sha256').update(findingKey(f)).digest('hex');
@@ -74,7 +94,7 @@ function sarifRule(f: Finding): unknown {
         name: f.rule.replace(/(^|[-:])(\w)/g, (_, _sep: string, c: string) => c.toUpperCase()),
         shortDescription: { text: f.rule.replace(/[-:]/g, ' ') },
         help: { text: f.fix, markdown: `**Fix:** ${f.fix}` },
-        helpUri: `${DOCS}${CATEGORY_DOCS[f.category]}`,
+        helpUri: docsOf(f),
         defaultConfiguration: { level: level(f.severity) },
         properties: {
             tags: ['provenflow', f.category, ...(security ? ['security'] : [])],
@@ -145,7 +165,7 @@ export function rdjson(result: ExtractionResult): unknown {
                     message: `${f.message}\nFix: ${f.fix}`,
                     location: { path: f.loc!.file, range: { start: { line: f.loc!.line }, ...(f.endLine ? { end: { line: f.endLine } } : {}) } },
                     severity: severity[f.severity],
-                    code: { value: f.rule, url: `${DOCS}${CATEGORY_DOCS[f.category]}` },
+                    code: { value: f.rule, url: docsOf(f) },
                     ...(patch?.length && f.suggestedPatch?.files ? { suggestions: suggestionsFor(f, patch) } : {})
                 };
             })

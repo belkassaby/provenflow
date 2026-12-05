@@ -9,7 +9,8 @@
  *   that the base already had is not the change's doing. A finding with a measure (complexity,
  *   nesting) counts as new when the change raises the measure.
  * - **Agent-written lines**: lines whose commit was written by a coding agent (author or
- *   `Co-authored-by` trailer, or a Git AI note) can be held to a stricter threshold.
+ *   `Co-authored-by` trailer, or a Git AI note), or that Agent Trace records attribute to an AI,
+ *   can be held to a stricter threshold.
  * - **Tests**: changed lines no test runs (with a coverage report), and source changes without any
  *   test change.
  */
@@ -18,6 +19,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentPolicyConfig, ProvenflowConfig } from './config.js';
 import type { FunctionFact } from './ir.js';
+import { readTraceRecords, traceIndex, tracedToAgent, type LineOrigin, type TraceIndex } from './agent-trace.js';
 import { findingKey } from './incremental.js';
 import type { Finding, Severity } from './models.js';
 import { uncoveredChanges, type Coverage } from './quality/coverage.js';
@@ -152,10 +154,14 @@ const AGENTS = /\b(claude|anthropic|copilot|codex|openai|cursor|devin|cognition|
 const NOT_AGENTS = /dependabot|renovate|github-actions/i;
 
 export interface AgentLines {
-    /** Commits since the base written (or co-written) by a coding agent. */
+    /** Commits since the base written (or co-written) by a coding agent, or with lines Agent Trace records attribute to an AI. */
     commits: string[];
     /** Changed lines those commits wrote. */
     lines: ChangedLines;
+    /** How many of those lines Agent Trace records attribute to an AI. */
+    traced?: number;
+    /** Malformed Agent Trace input that was skipped, where and why. */
+    skipped?: string[];
 }
 
 /** Whether a commit's author or co-authors are coding agents. */
@@ -166,13 +172,30 @@ export function isAgentCommit(author: string, message: string, extra: RegExp[] =
 
 export function agentLines(root: string, base: string, changed: ChangedLines, policy: AgentPolicyConfig = {}): AgentLines {
     const commits = agentCommits(root, base, (policy.authors ?? []).map(a => new RegExp(a, 'i')));
+    const diagnostics: string[] = [];
+    const traces = traceIndex(readTraceRecords(root, base, policy.traces, diagnostics));
+    const skipped = diagnostics.length ? { skipped: diagnostics } : {};
     const lines: ChangedLines = new Map();
-    if (commits.size === 0) return { commits: [], lines };
+    if (commits.size === 0 && traces.byRevision.size === 0) return { commits: [], lines, ...skipped };
+    const tracedCommits = new Set<string>();
+    let traced = 0;
     for (const [file, set] of changed) {
-        const mine = [...blame(root, file)].filter(([line, sha]) => set.has(line) && commits.has(sha)).map(([line]) => line);
-        if (mine.length) lines.set(file, new Set(mine));
+        const origins = blame(root, file);
+        const mine = [...set].filter(line => {
+            const by = writtenBy(commits, traces, file, line, origins.get(line));
+            if (by === 'trace') traced++;
+            if (by === 'trace' && origins.has(line)) tracedCommits.add(origins.get(line)!.sha);
+            return by !== undefined;
+        });
+        if (mine.length) lines.set(file, new Set(mine.sort((a, b) => a - b)));
     }
-    return { commits: [...commits], lines };
+    return { commits: [...new Set([...commits, ...tracedCommits])], lines, ...(traced ? { traced } : {}), ...skipped };
+}
+
+/** Whether a changed line is an agent's: by its commit, or by an Agent Trace record. */
+function writtenBy(commits: Set<string>, traces: TraceIndex, file: string, line: number, origin: LineOrigin | undefined): 'commit' | 'trace' | undefined {
+    if (origin && commits.has(origin.sha)) return 'commit';
+    return tracedToAgent(traces, file, line, origin) ? 'trace' : undefined;
 }
 
 /** Commits since `base` by coding agents: their author or co-authors, or a Git AI note (refs/notes/ai). */
@@ -188,13 +211,29 @@ function agentCommits(root: string, base: string, extra: RegExp[]): Set<string> 
     return commits;
 }
 
-/** The commit of each line of a file at HEAD (git blame). */
-function blame(root: string, file: string): Map<number, string> {
-    const out = new Map<number, string>();
+/** Where each line of a file at HEAD came from (git blame): the commit, and the line's number and path in it. */
+function blame(root: string, file: string): Map<number, LineOrigin> {
     const r = spawnSync('git', ['blame', '--porcelain', 'HEAD', '--', file], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    if (r.status !== 0) return out;
-    for (const m of r.stdout.matchAll(/^([0-9a-f]{40}) \d+ (\d+)(?: (\d+))?$/gm)) {
-        for (let l = Number(m[2]); l < Number(m[2]) + Number(m[3] ?? 1); l++) out.set(l, m[1]);
+    return r.status === 0 ? parseBlame(r.stdout, file) : new Map();
+}
+
+/** `git blame --porcelain`: a header `<sha> <line there> <line here> [<lines in group>]` per line; `filename` the first time a commit appears, then only when it has several paths. */
+export function parseBlame(porcelain: string, file: string): Map<number, LineOrigin> {
+    const out = new Map<number, LineOrigin>();
+    const pathOf = new Map<string, string>();
+    let group: LineOrigin[] = [];
+    for (const text of porcelain.split('\n')) {
+        const header = /^([0-9a-f]{40}) (\d+) (\d+)( \d+)?$/.exec(text);
+        if (header) {
+            const origin = { sha: header[1], line: Number(header[2]), file: pathOf.get(header[1]) ?? file };
+            if (header[4]) group = [];
+            group.push(origin);
+            out.set(Number(header[3]), origin);
+        } else if (text.startsWith('filename ')) {
+            const path = text.slice('filename '.length);
+            for (const origin of group) origin.file = path;
+            if (group[0]) pathOf.set(group[0].sha, path);
+        }
     }
     return out;
 }

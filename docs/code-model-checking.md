@@ -69,7 +69,8 @@ of two ways:
   - Other browsers can only upload a read-only copy.
 - **Type a folder path:** the folder is read in place, with its `node_modules`, which is more
   precise. This is available when the server is bound to localhost, which is the default;
-  `PROVENFLOW_EXTRACT_PATHS=0` turns it off.
+  `PROVENFLOW_EXTRACT_PATHS=0` turns it off. A team server with sign-in offers it only when its
+  configuration allows it ([desktop.md](desktop.md#hosting-the-editor-for-a-team)).
 
 The tab then shows:
 - the findings by category, with their fix and counterexample;
@@ -320,6 +321,9 @@ by the layers of the config (by default, by top-level package).
 - **`import-cycle`** (warning): files importing each other in a cycle. Type-only imports don't
   count.
 - **`facade-bypassed`** (warning): a deep import into another package, instead of its entry.
+- **`change-coupling`** (info): two files in different layers or packages that keep changing in the
+  same commits, with no import between them: a dependency the code does not show. It comes from the
+  git history; see [Ownership and change coupling](#ownership-and-change-coupling).
 
 ### Paradigm
 
@@ -346,10 +350,82 @@ When the config declares a layer's style, these rules apply:
   - `long-function` (note);
   - `many-parameters` (note).
 
+### Taint analysis
+
+ProvenFlow follows untrusted input to the places where it does harm with its own taint analysis of
+TypeScript/JavaScript and Python. It needs no external tool and runs in every `pflow extract`, so
+also on each save in the IDE plug-ins: one pass over each file, with no type checker. JavaScript
+files (`.js`, `.jsx`, `.mjs`, `.cjs`, but not `*.min.js` or files over 1 MB) are read for this
+analysis only.
+
+The command line (`process.argv`, `sys.argv`) and `input()` are left out by default: whoever runs
+the program controls them, so a script that deletes the folder named by its argument is not a
+vulnerability (CodeQL leaves them out of its default threat model too). For a program that runs on
+behalf of others, such as a command-line tool called by a web service, turn them on with
+`"security": { "taint": { "localSources": true } }`.
+
+| | TypeScript/JavaScript | Python |
+| --- | --- | --- |
+| **sources** | `req.query`, `req.body`, `req.params`, `req.headers`, `req.cookies` (also `request.`), `req.get()`/`req.header()`/`req.param()`, NestJS `@Query()`/`@Param()`/`@Body()`/`@Headers()` parameters | Flask/Django/FastAPI `request.args`, `.form`, `.json`, `.values`, `.data`, `.files`, `.cookies`, `.headers`, `.GET`, `.POST`, `.body`, `.query_params`, `.path_params`, `request.get_json()`; `<name>` and `{name}` route parameters (not `<int:...>` or ones annotated `int`), FastAPI `str` query parameters |
+| `taint-command-injection` | `child_process.exec`/`execSync`; `spawn`/`execFile` with `{ shell: true }`; `shelljs.exec` | `os.system`, `os.popen`, `subprocess.*` with `shell=True`, `subprocess.getoutput` |
+| `taint-code-injection` | `eval`, `new Function`, `vm.runIn*`/`new vm.Script`, `setTimeout(string)` | `eval`, `exec`, `compile` |
+| `taint-sql-injection` | `query`, `execute`, `raw`, `exec`, `unsafe`, `$queryRawUnsafe`... on a database object, or with a query built from SQL text | `execute`, `executemany`, `executescript`, `raw` on a cursor, connection or session, or with SQL text; `sqlalchemy.text` |
+| `taint-path-traversal` | `fs` reads, writes, deletes and listings (also `fs/promises`); `res.sendFile`/`res.download` without a `root` | `open`, `send_file`, `os.remove`/`unlink`/`listdir`, `shutil.*`, `FileResponse`, `Path(x).read_text()` and the like |
+| `taint-xss` | `res.send`/`res.write`/`res.end` of a string, `innerHTML`/`outerHTML`, `document.write`, `insertAdjacentHTML` | `Markup`, `render_template_string`, `mark_safe`, `HTMLResponse`, `HttpResponse`, `make_response`; a string returned by a Flask view |
+| `taint-open-redirect` | `res.redirect`, `res.location` | `redirect`, `HttpResponseRedirect`, `RedirectResponse` |
+| `taint-deserialization` | `node-serialize`'s `unserialize`, `v8.deserialize` | `pickle`/`dill`/`marshal`/`jsonpickle` loads, `yaml.load` without a safe loader, `yaml.unsafe_load` |
+| `taint-ssrf` | `fetch`, `axios`, `got`, `request`, `superagent`, `needle`, `undici`, `http(s).get`/`request` | `requests.*`, `httpx.*`, `urllib.request.urlopen` |
+| **sanitisers** | `parseInt`, `parseFloat`, `Number`, `Boolean`, `Math.*`; `encodeURIComponent` (not for commands or SQL); `path.basename` (paths); `escape`, `escapeHtml`, `sanitizeHtml`... (HTML and SQL); `shell-quote` (commands) | `int`, `float`, `bool`, `uuid.UUID`; `shlex.quote` (commands); `html.escape`, `markupsafe.escape`, `bleach.clean` (HTML); `os.path.basename`, `secure_filename` (paths); `urllib.parse.quote` (HTML, URLs) |
+
+The data is carried by assignments, `+`, template literals, f-strings, `%` and `.format`,
+destructuring, members of objects and arrays, string methods (`trim`, `split`, `strip`...),
+`path.join`/`os.path.join` and the functions of the same file: each function gets a summary (which
+parameters reach which sinks, which ones its result carries), applied where it is called, so a
+request field passed to a helper that runs it in a shell is found in the helper, with the call in
+the path. Branches are followed separately and joined.
+
+Some data cannot do harm and is not reported:
+- **an allow-list check:** after `if (!ALLOWED.includes(mode)) return ...`, `if mode not in MODES:
+  abort(400)`, `x === 'a' || x === 'b'`, `/^\w+$/.test(x)`, `re.fullmatch(...)` or a check such as
+  `x.isalnum()`, the value is trusted (inside the `if` when the check is positive);
+- **a parameterised query:** `db.query('... WHERE id = $1', [id])` and `cursor.execute('... = ?',
+  (id,))` keep the query constant;
+- **a fixed origin:** a URL or redirect built after a literal scheme and host (`https://api/items/` +
+  id) or a fixed path (`/users/` + id, not `/` + x) cannot point elsewhere, so it is no SSRF or open
+  redirect.
+
+Each finding is an error at the sink. Its message names the source and the sink, and its steps
+(the counterexample table in report.md, the path in the review comment, SARIF related locations)
+go from the source through each variable, call and return to the sink:
+
+```
+src/server.ts:17: error [taint-command-injection] Untrusted data from `req.query` (line 29) reaches
+`child_process.exec` without a sanitiser (command injection). An attacker can run any command on the server.
+
+| step | state                 | code                                                 |
+| 0    | req.query.args → args | const args = req.query.args as string; (src/server.ts:29) |
+| 1    | runTool()             | runTool(args); (src/server.ts:30)                    |
+| 2    | args                  | function runTool(args: string) { (src/server.ts:16)  |
+| 3    | child_process.exec    | exec(`tool ${args}`); (src/server.ts:17)             |
+```
+
+When Semgrep or CodeQL report the same kind of problem on the same line (`semgrep:js-command-injection`,
+`codeql:py/sql-injection`...), their finding is left out: the taint finding carries the whole path.
+Their findings on other lines, and of other kinds, stay. So do theirs when the taint finding is
+ignored (`ignore`) or not selected (`checks`): only a taint finding that is reported hides theirs.
+
+`"security": { "taint": false }` turns the analysis off. Limits: data does not flow across files (a
+handler in one module calling a helper in another is not followed), nor through fields set in one
+method and read in another, through the callbacks of other libraries, or around a loop more than
+once; only the frameworks and libraries above are modelled, and a sanitiser is recognised by its
+name. Test files are not analysed. Findings that are not real go in `ignore` with a `reason`.
+
 ### Security, heap and memory safety: the analysers ProvenFlow drives
 
-ProvenFlow does not re-implement dataflow, heap or bounded model checking of code. It runs the
-established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
+ProvenFlow does not re-implement heap or bounded model checking of code. Its own security checks
+need no tool: a [taint analysis](#taint-analysis) within each file, and
+[secrets and infrastructure as code](#secrets-and-infrastructure-as-code). For more it
+runs the established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
 `ESBMC_PATH`, `CBMC_PATH`, `CODEQL_PATH`), and their findings go into the same report, review,
 fix and CI loop. Without them, a note says what installing each would add.
 
@@ -454,6 +530,78 @@ build), so allow a minute on large projects. ESBMC/CBMC check each C/C++ functio
 to 60 by default, 30 s each at most, four at a time); raise `unwind` for deeper loops, lower
 `maxFunctions` to go faster. CodeQL builds a database of the project first: minutes, which is
 why it is off by default.
+
+### Secrets and infrastructure as code
+
+These security checks are ProvenFlow's own: they run in every analysis, with no tool to install,
+on every file of the project that git lists (source files, and also configuration, Dockerfiles,
+workflows and Terraform; `exclude` applies, `include` does not, as it lists source files). Their
+findings are in the *security* category and go through the same report, review, SARIF, baseline
+and gate as the others; the SARIF rules link here.
+
+**Hardcoded secrets** (`hardcoded-secret`) in source code and configuration files (`.env`,
+`.properties`, `.ini`, YAML, JSON, TOML, XML, Terraform, shell scripts, `.npmrc`, PEM and key
+files; not Markdown, lockfiles, minified code or source maps):
+
+- tokens of a known format: AWS access key ids (`AKIA…`, `ASIA…`) and secret access keys (40
+  characters assigned to `aws_secret_access_key`), GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`,
+  `ghr_`, `github_pat_`), GitLab tokens (`glpat-` and the like), Slack tokens (`xoxb-`, `xoxp-`…)
+  and webhooks, Stripe live keys (`sk_live_`, `rk_live_`), Google API keys (`AIza…`), Anthropic and
+  OpenAI API keys, npm tokens, private keys in PEM blocks (`BEGIN … PRIVATE KEY` followed by the
+  key), JWTs whose header names a signing algorithm, and connection strings with a password
+  (`postgres://user:password@host`, MySQL, MongoDB, Redis, AMQP, SQL Server, FTP, SMTP, LDAP);
+- random-looking string literals assigned to a name that holds a secret: one that ends with
+  `password`, `passwd`, `pwd`, `secret`, `token`, `credentials`, `passphrase`, or with `api_key`,
+  `apiKey`, `private_key`, `access_key`, `secret_key`, `client_secret` and the like, in any case
+  style. "Random-looking" means at least 8 characters, no spaces, a Shannon entropy of at least 3
+  bits per character with at least two kinds of character (lower case, upper case, digits,
+  symbols), and not words joined by separators. In `.env`, properties, ini and YAML files, unquoted
+  values count too.
+
+Placeholders are not secrets: values containing `example`, `sample`, `changeme`, `placeholder`,
+`your_…`, `dummy`, `fake`, `mock`, `test`, `redacted`, `replace`, `todo`, `password`, `secret`,
+`xxxx`, `***`; templates (`${VAR}`, `{{ secrets.X }}`, `%(name)s`, `$VAR`, `<token>`); names of
+environment variables (`API_KEY_FROM_ENV`); values made of one repeated character or with a run
+such as `abcdef` or `123456`; the AWS documentation keys (`…EXAMPLE`); and connection strings to
+`localhost`, or whose password is the user name or a development default (`postgres`, `root`,
+`guest`…).
+
+A secret in a source or configuration file is an **error**. In test files and fixtures (`test/`,
+`*.test.ts`, `test_*.py`, `fixtures/`, `testdata/`, `mocks/`…) it is a **note**: such values are
+usually fakes, but a real credential there is just as exposed.
+
+**The secret is never printed.** Findings show its first four characters (two under 16 characters,
+none under 10) followed by `********`: `ghp_********`, `AKIA********`. That is all that
+reaches the report, SARIF, Code Quality, rdjson, the baseline and review comments. The fix:
+remove it from the code, read it from the environment or a secret store at run time, and rotate
+it, as it stays in the repository's history.
+
+**Infrastructure as code** (`iac-…`):
+
+| rule | where | finds | severity |
+| --- | --- | --- | --- |
+| `iac-docker-root-user` | Dockerfile, Containerfile | the final stage sets no `USER`, or its last `USER` is root (images tagged `nonroot` and `scratch` are not reported) | warning |
+| `iac-docker-latest-tag` | Dockerfile | a base image with no tag or `:latest` (not `scratch`, earlier stages, `$ARG` images or digests) | warning |
+| `iac-docker-add-url` | Dockerfile | `ADD https://…` without `--checksum` | warning |
+| `iac-docker-curl-pipe-shell` | Dockerfile | `RUN curl … \| sh` (or `wget`, into `bash`, `python`…) | warning |
+| `iac-docker-secret-in-env` | Dockerfile | `ENV` or `ARG` of a name that holds a secret: an error with a literal value, a warning without (build arguments are kept in the image history) | error, warning |
+| `iac-gha-unpinned-action` | workflows, `action.yml` | `uses:` of an action or reusable workflow not pinned to a 40-character commit SHA (local `./` actions are not reported) | warning; note for GitHub's own `actions/*` and `github/*` |
+| `iac-gha-pr-target-checkout` | workflows | a `pull_request_target` workflow whose `actions/checkout` step checks out the pull request's head (`github.event.pull_request.head.sha` or `.ref`, `github.head_ref`, `refs/pull/…`) | error |
+| `iac-gha-write-all-permissions` | workflows | `permissions: write-all`, at the top or in a job | warning |
+| `iac-gha-missing-permissions` | workflows | no top-level `permissions` and at least one job without its own: the token gets the repository's default permissions | note (the default depends on the repository's settings) |
+| `iac-gha-script-injection` | workflows, `action.yml` | `${{ github.event.issue.title }}`, `….body`, `pull_request.head.ref`, `comment.body`, `head_commit.message`, `github.head_ref` and the other values an outsider chooses, inside a `run:` script or a github-script `script:` | error |
+| `iac-tf-public-bucket` | `*.tf` | an S3 bucket ACL `public-read`, `public-read-write` or `authenticated-read`; a GCS bucket granted to `allUsers` or `allAuthenticatedUsers`; an Azure container with anonymous access, or an account allowing it | error |
+| `iac-tf-open-security-group` | `*.tf` | ingress from `0.0.0.0/0` or `::/0` that covers port 22 or 3389 (or all ports): AWS security groups and rules, GCP firewalls, Azure network security rules | error |
+| `iac-tf-unencrypted-storage` | `*.tf` | `aws_ebs_volume` and `aws_efs_file_system` without `encrypted = true`, `aws_db_instance` and `aws_rds_cluster` without `storage_encrypted = true`, ElastiCache without `at_rest_encryption_enabled = true` (EBS volumes are not reported when the file turns on `aws_ebs_encryption_by_default`; replicas and restores from snapshots inherit their source) | warning |
+
+YAML and HCL are read line by line, by indentation and by braces, not with full parsers: values
+passed through Terraform variables or modules, and anchors or expressions in YAML, are not
+followed. Each check is on by default; turn one off in `provenflow.config.json`, or silence a
+single finding with an `ignore` entry and its reason:
+
+```json
+"security": { "secrets": true, "iac": false }
+```
 
 ### Confirmed on the code
 
@@ -580,6 +728,46 @@ Outside a git repository, or with `"hotspots": false`, it lists the most complex
 "hotspots": { "months": 6 }
 ```
 
+### Ownership and change coupling
+
+The same `git log` as the hotspots (merge commits left out) says who knows the code and which files
+depend on each other. Both are on in a git repository; report.md shows them in an **Ownership** and a
+**Change coupling** section, and report.json has them under `quality.metrics.ownership` and
+`quality.metrics.coupling`.
+
+**Ownership.** For each file and each part (a layer of the config, else a package root, else the top
+folder): the commits of the period, the number of authors, the main author and their share of the
+commits. Authors are told apart by email, after the repository's `.mailmap`; names are shown as git
+shows them, or as "author 1", "author 2"... (by number of commits) with `"anonymous": true`. Two
+lists point at knowledge at risk:
+
+- **Hotspots only one author changed** (bus factor 1): pair on them or review them with someone else.
+- **Files of authors who left**: files at least half of whose commits were made by authors with no
+  commit in the last `inactiveMonths` (default 3). Whoever changes them next should get to know them
+  first.
+
+**Change coupling.** Pairs of source files changed in the same commits: at least `minCommits` shared
+commits (default 5), in at least `minConfidence` of their changes (default 0.5: shared commits over
+the mean of both files' commits, as CodeScene and code-maat measure it). Commits of more than
+`maxFiles` files (default 50: mass renames, reformatting) are left out, and so are test files. A pair
+whose files are in different layers or packages, with no import between them (importing a package's
+entry counts), is a `change-coupling` finding (info, or `"severity": "warning"`): the two must agree
+on something the code does not show, such as a rule, a data format or an HTTP API. The other pairs
+are listed in the report. Coupling within a part is usually cohesion.
+
+```json
+"hotspots": {
+  "months": 12,
+  "ownership": { "inactiveMonths": 3, "anonymous": false },
+  "coupling": { "minCommits": 5, "minConfidence": 0.5, "maxFiles": 50, "severity": "info" }
+}
+```
+
+`"ownership": false` or `"coupling": false` turns one off; `"hotspots": false` turns off all three.
+The history is read for `pflow extract` and the editor's analysis, not for the copies a review or a
+proposed change is checked on. `pflow trends` follows three of these measures: hotspots with one
+author, files mostly by authors who left, and coupled files across parts.
+
 ### Naming conventions
 
 Class, function, method and field names are compared with the style expected for their language
@@ -605,14 +793,46 @@ What is read for each language:
   `Pipfile`; the standard library and what is installed come from `python3`.
 - **Go:** `go.mod`.
 
-**Known vulnerabilities (OSV).** With `--osv` (or `"advisories": { "osv": true }`), the exact versions
-the project installs are checked against the [OSV](https://osv.dev) database. They are read from
+#### Dependency risks (OSV, licences)
+
+**Known vulnerabilities and malware (OSV).** With `--osv` (or `"advisories": { "osv": true }`), the
+exact versions the project installs are checked against the [OSV](https://osv.dev) database. They are read from
 `package-lock.json`, `poetry.lock`, `uv.lock`, pinned `requirements*.txt` lines, `Cargo.lock`,
 `go.mod`, `composer.lock` and literal versions in `pom.xml`.
 
 | rule | severity | when |
 | --- | --- | --- |
 | `vulnerable-dependency` | error for critical and high advisories, warning for moderate, info for low | A locked version has known vulnerabilities. The finding names the advisories (GHSA, CVE) and the versions that fix them, on the lockfile's line. |
+| `malicious-dependency` | error | A locked version is reported as malicious: an OSV `MAL-…` entry (the [OpenSSF malicious-packages](https://github.com/ossf/malicious-packages) feed) or an advisory with CWE-506 (embedded malicious code). Upgrading is not the fix: remove the package and rotate the credentials the machines that installed it could reach (developer machines, CI), as its install scripts may already have run. |
+
+A package with both a malware report and ordinary vulnerabilities gets one finding of each rule.
+
+In a review (`pflow review --new-only`, the Action), the base revision is analysed with its own
+lockfiles, so a package the change locks, or a version it changes to, is new: a pull request that only
+touches the lockfile is held to these checks and to the licence policy below.
+
+**Reachability.** Each `vulnerable-dependency` and `malicious-dependency` finding says how the code
+reaches the package, from the imports the front ends read (TypeScript/JavaScript, Python, Go and
+Rust; nothing is said for Packagist and Maven packages):
+- **imported** by a source file under the lockfile's folder: reachable at import level. The finding
+  names the importing files (also as related locations in SARIF) and keeps its severity.
+- **declared but not imported:** the project declares it, but no source file imports it. The
+  severity stays, since a tool, a plugin or a script may still load it.
+- **transitive:** only another package brings it in, and no source file imports it. The finding is
+  a level less severe (error → warning → info) and names the chain of packages that brings it in
+  when the lockfile records it (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`,
+  pip-compile's `# via` comments in `requirements.txt`; `go.mod`'s `// indirect` marks transitive
+  modules without saying through which). The fix names the direct dependency to upgrade, or the
+  package manager's overrides.
+
+A malicious package stays an error whatever its reachability: its install scripts run whether the
+code imports it or not.
+
+Where an advisory lists the affected functions (Go's `imports[].symbols`, RustSec's
+`affects.functions`, `affected_functions` in `ecosystem_specific` or `database_specific`), the
+importing files are searched for calls of them by name, and the finding says whether any is called
+and where. This is best effort: a call through an alias, a re-export or a dynamic import is not
+seen, so it never changes the severity.
 
 Only package names and versions are sent to osv.dev, never code. Local, linked and workspace
 packages, packages from another registry than the public one, and names matching `private` are
@@ -622,6 +842,52 @@ a note says so and the analysis goes on.
 ```json
 "advisories": { "osv": true, "private": ["@acme/*", "acme-*"] }
 ```
+
+**Licences.** With a licence policy under `advisories.licenses`, every locked dependency's licence
+is checked against it. This needs no network and no `--osv`. With neither `deny` nor `allow` there
+is no check, so projects without a policy see no change. The JSON keys use the SPDX spelling
+(`licenses`, as `license` in package.json); the findings and these docs say "licence".
+
+```json
+"advisories": {
+  "licenses": {
+    "deny": ["GPL-*", "AGPL-*", "SSPL-*"],
+    "allow": ["MIT", "Apache-2.0", "BSD-*", "ISC"],
+    "severity": "error",
+    "dev": false
+  }
+}
+```
+
+- `deny` and `allow` hold SPDX ids or globs (`*` for any text), compared without case. A licence is
+  accepted when no `deny` entry matches it and, if `allow` is given, an `allow` entry does. The
+  deprecated `GPL-2.0+` also counts as `GPL-2.0`.
+- SPDX expressions: an `OR` is accepted when one side is (you may choose that licence), an `AND`
+  when every side is. `A WITH exception` matches entries for `A` and for the whole `A WITH
+  exception`, and an `allow` entry naming the whole form overrides a `deny` of `A`.
+- `severity` is the severity of `dependency-licence` (default error). `dev: true` also checks
+  development-only dependencies (npm's `dev` packages, composer's `packages-dev`), which are left
+  out by default. Names matching `private` are not checked.
+
+| rule | severity | when |
+| --- | --- | --- |
+| `dependency-licence` | error (`severity`) | A locked dependency's licence is denied, or not in `allow`. The finding names the licence and the entry that rejects it, on the lockfile's line. |
+| `dependency-licence-unknown` | info | Its licence cannot be read, or is not an SPDX expression (`SEE LICENSE IN EULA.txt`, free text): it cannot be checked. |
+
+Where the licences come from, without the network:
+- **npm:** the `license` field of `package-lock.json` (v2 and later), else the installed
+  `node_modules/<name>/package.json` (`license`, or the old `licenses` list, as alternatives).
+- **Python:** the installed distribution's `*.dist-info/METADATA`, from the project's `.venv`,
+  `venv` or `env`, else from `python3`'s site-packages: `License-Expression` (PEP 639), else a
+  short `License` field, else the `License ::` classifiers (as alternatives). Common names are
+  turned into SPDX ids ("Apache Software License" → `Apache-2.0`); "BSD License" says no more than
+  `BSD`, so allow it as `BSD` or `BSD*`.
+- **PHP:** the `license` list of `composer.lock`.
+- **Rust:** Cargo's registry cache (`~/.cargo/registry/src`, or `$CARGO_HOME`).
+- Go and Maven record no licence locally: their packages are not checked.
+
+When none of a lockfile's packages has a readable licence (the dependencies are not installed), one
+note says so instead of a finding per package.
 
 ### Tests and coverage
 
@@ -658,19 +924,20 @@ pflow mutate . --base origin/main --max 20          # or: pflow review . --base 
 
 ## Patterns and practices: the catalogue
 
-The checks above are grouped into a catalogue of 32 entries that can be read and selected
+The checks above are grouped into a catalogue of 37 entries that can be read and selected
 ([patterns-and-practices.md](patterns-and-practices.md) has every entry in full; `pflow catalogue`
 prints it):
 
 - **design patterns** (10, from the Gang of Four): Singleton, Observer, Factory, Strategy, Builder,
   Adapter, Decorator, State, Command and Facade. Each is recognised in the code and its breakings are
   reported.
-- **principles** (13, most from *The Pragmatic Programmer*, 20th anniversary edition): DRY,
+- **principles** (15, most from *The Pragmatic Programmer*, 20th anniversary edition): DRY,
   Orthogonality, the Law of Demeter, Tell Don't Ask, No Global Data, Transforming Programming,
   Inheritance Tax, Dead Programs Tell No Lies, Assertive Programming, Finish What You Start, Shared
-  State Is Incorrect State, Naming Things and Test to Code.
-- **anti-patterns** (9, code smells): God Class, Long Function, Long Parameter List, Complex
-  Function, Arrow Code, Cyclic Dependency, Commented-Out Code, Flag Argument and Magic Number.
+  State Is Incorrect State, Await Every Promise, Use the Safe API, Naming Things and Test to Code.
+- **anti-patterns** (12, code smells and bug patterns): God Class, Long Function, Long Parameter
+  List, Complex Function, Arrow Code, Cyclic Dependency, Commented-Out Code, Flag Argument, Language
+  Trap, Suspicious Comparison, Dead Code and Magic Number.
 
 Each entry follows the narrative form of Martin Fowler's
 [Writing Software Patterns](https://martinfowler.com/articles/writingPatterns.html):
@@ -692,6 +959,9 @@ added with the catalogue are found in the text of the code, in every supported l
 | `train-wreck` | Law of Demeter | info | a chain reaching through 3 objects or more (`order.customer.address.country.zone()`), apart from fluent calls and namespaces | |
 | `flag-argument` | Flag Argument | info | a boolean parameter, apart from setters, toggles, predicates and constructors | |
 | `magic-number` | Magic Number | info | numbers not named where they appear (off by default) | |
+
+The rules for common bugs and unsafe API calls in TypeScript, JavaScript and Python have their own
+table, [below](#bug-and-unsafe-api-rules).
 
 **Selecting entries.** All entries but Magic Number are checked by default. `checks` in
 provenflow.config.json changes that:
@@ -724,6 +994,58 @@ sent with the analysis. The review then has two more tabs:
     or a draft at the right place, and **LLM edit** asks the configured LLM. Both are verified like
     every proposed change.
   - **Apply** writes the combined file.
+
+### Bug and unsafe-API rules
+
+Common correctness bugs and unsafe API calls, for TypeScript, JavaScript and Python (test files left
+out). TypeScript and JavaScript are checked on the syntax tree, and with the type checker for the
+rules marked *typed*; Python on its statements, without python3. The security rules are patterns of
+API use: whether untrusted input reaches the call is not followed. Each rule belongs to a catalogue
+entry, so `checks` selects them by entry.
+
+| rule | entry | severity | language | when | automatic fix |
+| --- | --- | --- | --- | --- | --- |
+| `floating-promise` | Await Every Promise | warning | TS/JS, typed | a call returning a promise, as a statement, without `await`, `return`, `void`, `.catch` or `.then(…, onRejected)` | |
+| `async-foreach` | Await Every Promise | warning | TS/JS | `forEach(async …)` | |
+| `async-promise-executor` | Await Every Promise | warning | TS/JS | `new Promise(async …)` | |
+| `deprecated-buffer-constructor` | Use the Safe API | warning | TS/JS | `new Buffer(…)` | `Buffer.alloc` / `Buffer.from` |
+| `string-timer` | Use the Safe API | warning | TS/JS | `setTimeout`, `setInterval` or `setImmediate` given a string | |
+| `insecure-random` | Use the Safe API | warning | both | `Math.random()` or `random.*` stored under a secret's name (token, password, salt, nonce, otp, API key, session id) | |
+| `weak-password-hash` | Use the Safe API | warning | both | `createHash('md5'/'sha1')`, `hashlib.md5`/`sha1` next to a password | |
+| `tls-verification-disabled` | Use the Safe API | warning | both | `rejectUnauthorized: false`, `NODE_TLS_REJECT_UNAUTHORIZED = '0'`, `verify=False`, `check_hostname = False`, `ssl.CERT_NONE`, `ssl._create_unverified_context` | |
+| `redos-regex` | Use the Safe API | warning | both | a regular expression repeating a group of repeated parts, `(a+)+`, `(\w+\s?)*` | |
+| `unsafe-yaml-load` | Use the Safe API | warning | Python | `yaml.load` without a safe loader | `yaml.safe_load` |
+| `unsafe-deserialization` | Use the Safe API | warning | Python | `pickle`, `cPickle`, `dill`, `marshal` loads, `shelve.open`, `jsonpickle.decode` | |
+| `subprocess-shell` | Use the Safe API | warning | Python | `subprocess.run`/`call`/`Popen`/`check_*` with `shell=True` | |
+| `insecure-temp-file` | Use the Safe API | warning | Python | `tempfile.mktemp()` | |
+| `naive-utc-datetime` | Use the Safe API | info | Python | `datetime.utcnow()`, `utcfromtimestamp()` | |
+| `for-in-array` | Language Trap | warning | TS/JS, typed | `for…in` over an array | |
+| `array-delete` | Language Trap | warning | TS/JS, typed | `delete` of an array element | |
+| `numeric-sort-without-comparator` | Language Trap | warning | TS/JS, typed | `sort()` of numbers without a comparator | |
+| `parseint-without-radix` | Language Trap | info | TS/JS | `parseInt(text)` | adds `, 10` where that keeps the result: a number, or a string whose known start is not `0x` (none for `parseInt(text)`) |
+| `mutable-default-argument` | Language Trap | warning | Python | a default of `[]`, `{}`, `list()`, `dict()`, `set()`… | |
+| `assert-on-tuple` | Language Trap | error | Python | `assert (condition, "message")` | removes the parentheses |
+| `fstring-without-placeholders` | Language Trap | info | Python | `f"…"` with no `{…}` | drops the `f` |
+| `nan-comparison` | Suspicious Comparison | warning | both | `x === NaN`, `x == float("nan")`, `x == math.nan` | `Number.isNaN` |
+| `self-comparison` | Suspicious Comparison | info | TS/JS | `a.b === a.b`; `x !== x` is a hidden NaN test | `Number.isNaN(x)` for `x !== x` (the same result) |
+| `invalid-typeof` | Suspicious Comparison | error | TS/JS | `typeof x === 'strng'` | |
+| `negated-instanceof` | Suspicious Comparison | error | TS/JS | `!x instanceof T`, `!key in object` | `!(x instanceof T)` |
+| `assignment-in-condition` | Suspicious Comparison | warning | TS/JS | `if (a = b)` (a second pair of parentheses says it is meant) | |
+| `loose-equality` | Suspicious Comparison | info | TS/JS | `==` or `!=` against `0`, `''`, `'0'`, `true`, `false`, `[]` | `===` / `!==` |
+| `literal-identity-comparison` | Suspicious Comparison | warning | Python | `x is "a"`, `x is not 1` | `==` / `!=` |
+| `none-equality` | Suspicious Comparison | info | Python | `== None`, `!= None` (not in ORM `filter`/`where` calls) | `is None` / `is not None` |
+| `boolean-equality` | Suspicious Comparison | info | Python | `== True`, `== False` (not in ORM calls) | |
+| `unreachable-code` | Dead Code | warning | both | statements after `return`, `throw`/`raise`, `break` or `continue` (hoisted declarations apart) | deletes them |
+| `self-assignment` | Dead Code | warning | both | `x = x`, `this.a = this.a` | |
+| `duplicate-key` | Dead Code | warning | TS/JS | a key given twice in one object literal | |
+| `duplicate-case` | Dead Code | warning | TS/JS | a `case` label given twice in one `switch` | |
+| `identical-branches` | Dead Code | warning | TS/JS | `if`/`else` or `?:` with the same code in both branches | |
+| `debugger-statement` | Dead Code | warning | both | `debugger;`, `breakpoint()`, `pdb.set_trace()` | deletes the line |
+| `switch-fall-through` | Assertive Programming | warning | TS/JS | a non-empty `case` running into the next without `break`, `return`, `throw` or a `// falls through` comment | |
+| `lost-error-cause` | Dead Programs Tell No Lies | info | both | a handler throwing a new error without the caught one (`{ cause }`, `raise … from e`) | passes the cause |
+| `return-in-finally` | Dead Programs Tell No Lies | warning | both | `return` in a `finally` block | |
+| `bare-except` | Dead Programs Tell No Lies | warning | Python | `except:` | `except Exception:` |
+| `builtin-shadowing` | Naming Things | info | Python | a variable, parameter or function named `list`, `dict`, `str`, `len`, `sum`, `max`, `open`… (class attributes apart) | |
 
 ## How it works
 
@@ -822,7 +1144,8 @@ cycles and paradigm profiles.
   "baseline": "provenflow-baseline.json",
   "agents": { "failOn": "warning", "requireTests": true },
   "review": { "feedback": "provenflow-feedback.json", "minPrecision": 0.5, "minAnswers": 5, "rules": { "long-function": "inline" } },
-  "checks": { "skip": ["flag-argument"] }
+  "checks": { "skip": ["flag-argument"] },
+  "security": { "secrets": true, "iac": true, "taint": true }
 }
 ```
 
@@ -841,19 +1164,28 @@ cycles and paradigm profiles.
   false` turns off the dependency check.
 - `coverage.reports` lists the coverage reports to read; `mutation` sets the test command and the
   number of mutants.
-- `hotspots.months` is how much git history weighs the hotspots (`false`: none);
-  `advisories` turns on the OSV check and lists private package names never sent; `history` is
+- `hotspots.months` is how much git history weighs the hotspots (`false`: none), and
+  `hotspots.ownership` and `hotspots.coupling` set (or turn off) [ownership and change
+  coupling](#ownership-and-change-coupling);
+  `advisories` turns on the OSV check, lists private package names never sent and sets the licence
+  policy (`licenses`); `history` is
   where each run's measures go (`false`: nowhere); `c4.model` is the C4 model compared with the code
   (found under `docs/` by default; `false` turns the comparison off).
 - `baseline` is the file of accepted findings (default `provenflow-baseline.json` when it exists).
-- `agents` sets how lines written by coding agents are held: `failOn`, `requireTests`, and `authors`
-  (extra patterns that recognise an agent).
+- `agents` sets how lines written by coding agents are held: `failOn`, `requireTests`, `authors`
+  (extra patterns that recognise an agent), and `traces` (where the Agent Trace records are, default
+  `.agent-trace`).
 - `review` sets what a pull-request review comments on inline: the answers file (`feedback`,
   `false` for none), the share of answered findings a rule needs to have been real (`minPrecision`,
   after `minAnswers` answers), and `rules` placed `inline` or in the `summary` whatever the answers
-  say. See [Answers to reviews](#answers-to-reviews-pflow-feedback).
+  say. See [Answers to reviews](#answers-to-reviews-pflow-feedback). `summary: true` adds the LLM's
+  summary of the change to the review (see [Summary of the change](#summary-of-the-change-written-by-an-llm)).
 - `checks` selects the entries of the [patterns and practices catalogue](#patterns-and-practices-the-catalogue)
   to check: `select` replaces the default selection, `skip` removes entries from it.
+- `security` turns ProvenFlow's own security checks on or off: `secrets` (hardcoded secrets),
+  `iac` (Dockerfiles, GitHub Actions, Terraform) and `taint` (the [taint analysis](#taint-analysis));
+  all are on by default; `"taint": { "localSources": true }` also follows the command line and
+  `input()`. See [Secrets and infrastructure as code](#secrets-and-infrastructure-as-code).
 
 ## Code changes: quick fixes, review, apply
 
@@ -1021,6 +1353,7 @@ LLMs are non-deterministic, so nothing they say is used without a check:
 | which values a computed write can set (`this.status.set(next)`) | it cites a write the parser found (file and line) and uses values of the variable's type |
 | which requirements a machine should satisfy (from names, comments, transitions) | the property parses; nuXmv then decides whether the code satisfies it |
 | a patch for a finding, as exact search/replace edits | the edits apply, and re-running *every* check on the patched files removes the finding without adding a new warning; otherwise the patch is shown as "not verified" |
+| a summary of a pull request and how it compares with its description (`pflow review --summary`, opt-in) | nothing to verify, so it is never a finding: it is shown in its own section labelled as the LLM's and changes nothing of the check ([details](#summary-of-the-change-written-by-an-llm)) |
 
 The patch check runs in memory, through file overrides passed to both front ends. Your working
 tree is never modified. Answers are cached under `.provenflow/cache/` by the hash of the prompt,
@@ -1080,6 +1413,39 @@ Later pushes do not repeat the review. Each comment carries a hidden marker with
 
 `--state <dir>` keeps the run between pushes; the Action keeps it in the Actions cache, so a push
 re-analyses only the files it changed.
+
+### Summary of the change, written by an LLM
+
+Opt-in: `pflow review --llm <provider:model> --summary` (or `"review": { "summary": true }` in
+provenflow.config.json, or the Action's `summary: true` with its `llm` input). The LLM is asked for:
+- what the change does, grouped by area (a module, a feature, tests, docs, build), in a few bullets;
+- an intent check: whether the diff matches the pull request's title and description (and the
+  issues it closes, "Fixes #12", read with the job's token), with the changes the description does
+  not mention and the stated goals the diff does not touch. Outside a pull request, the commit
+  messages since `--base` are the stated intent;
+- which of the review's findings belong to which change, by the ids it was given: a finding it
+  names that it was not given is dropped.
+
+It goes in its own section of the summary comment, **Summary (written by an LLM; not a finding)**,
+with the model's name and how much of the diff it saw. It never creates findings, never changes
+which findings fail or the exit code, and is left out, with a note, when no LLM is configured, there
+is no `--base`, or the call fails. Its text is put on one line per bullet, without HTML or
+@-mentions.
+
+What is sent, and nothing else: the diff since the base with 3 lines of context, cut at 40,000
+characters (whole files in order, the last one cut; the prompt states the limit and how much was
+sent); the list of every changed file; the title and description (4,000 characters), up to 3 linked
+issues (2,000 characters each) or the commit messages; and a one-line summary of up to 40 findings
+(rule, place, message). Never the repository. Files the config `exclude`s, and files that usually
+hold secrets (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.npmrc`,
+`.pypirc`, `credentials*`, `secrets.*`), are named in the file list but their content is not sent.
+In every other file, a hunk with a secret that [`hardcoded-secret`](#secrets-and-infrastructure-as-code)
+recognises, on an added, a removed or a context line, is replaced by
+`[hunk not sent: it holds a secret]`, and the secret is masked wherever else it appears in the
+diff; the file list and the comment's footer say which files lost hunks. This holds in tests and
+fixtures too, where the finding is only `info`. Files git does not know yet are not in the diff. The answer is cached in `.provenflow/cache` like
+the other LLM answers, so a re-run of the same change costs nothing. `--llm` also turns on the
+analysis' own LLM assistance (see [LLM assistance, verified](#llm-assistance-verified)).
 
 ### Answers to reviews: `pflow feedback`
 
@@ -1143,11 +1509,12 @@ jobs:
 | `check-run` | `false` | also post a check run named ProvenFlow with every finding as an annotation (`checks: write`) |
 | `fix` | `true` | propose verified fixes, posted as suggestions |
 | `fix-pr` | `false` | also open one pull request into the pull request's branch with every verified fix (needs `contents: write` and `pull-requests: write`; not for pull requests from forks) |
-| `osv` | `false` | report known vulnerabilities of the locked dependency versions, from osv.dev (sends package names and versions, never code) |
+| `osv` | `false` | report known vulnerabilities and malicious packages among the locked dependency versions, from osv.dev (sends package names and versions, never code) |
 | `files` | `false` | review the whole changed files, not only the changed lines |
 | `semgrep` / `cbmc` / `infer` | `true` / `false` / `false` | install the analyser on the runner |
 | `incremental` | `true` | keep each run in the Actions cache, and re-analyse only what a push changed |
 | `llm`, `llm-fixes` | none, `5` | also ask an LLM for fixes (verified like the others), e.g. `anthropic:claude-sonnet-5` |
+| `summary` | `false` | add the LLM's summary of the pull request and an intent check to the summary comment (needs `llm`); never a finding, never changes the result; sends the diff (cut at 40,000 characters), the title, description, linked issues and the findings' summaries ([what is sent](#summary-of-the-change-written-by-an-llm)) |
 | `anthropic-api-key`, `openai-api-key`, `openai-base-url` | none | the LLM's key: pass a secret, `${{ secrets.ANTHROPIC_API_KEY }}` |
 | `github-token` | the job's token | posts the review |
 
@@ -1219,12 +1586,46 @@ pflow baseline . --update                # after fixing some: remove them from t
 - **Which lines.** `pflow review` finds the commits since the base whose author or `Co-authored-by`
   trailer is a coding agent (Claude, Copilot, Codex, Cursor, Devin, Jules, Gemini, Aider...), or that
   carry a Git AI note (`refs/notes/ai`). `git blame` then gives the changed lines they wrote.
+- **Agent Trace records** ([agent-trace.dev](https://agent-trace.dev/), RFC v0.1.0) attribute line
+  ranges, rather than whole commits, to an AI. See [Agent Trace records](#agent-trace-records).
 - **What applies to them.** Findings there fail at `agents.failOn` (default `warning`), and a change
   without a test change fails too (`agents.requireTests`, default true).
-- **What the summary shows.** How many commits and lines were agent-written.
+- **What the summary shows.** How many commits and lines were agent-written, and how many of
+  those lines came from Agent Trace records.
 
 The review summary also shows, per rule, how many findings were commented on the pull request and
 how many were fixed afterwards. A rule whose comments are seldom acted on is noise to tune.
+
+#### Agent Trace records
+
+A record says which line ranges of which files a conversation with an AI wrote, at a revision
+(`vcs.revision`). ProvenFlow reads the records from:
+- `.agent-trace/` in the repository, or the files and folders listed in `agents.traces`: `*.json`
+  files with one record or an array of records, and `*.jsonl` files with one record per line;
+- git notes under `refs/notes/agent-trace` on the commits of the change, holding records as JSON or
+  JSON Lines. A record without `vcs` is about the commit its note is on.
+
+A changed line counts as agent-written when the trace of the commit that last touched it (from
+`git blame`) has a range containing the line's number in that commit, as the spec describes. The
+commit may be named by a full or abbreviated revision, and a file renamed since is found under its
+old path. The stricter policy then applies to that line only, not to the rest of the commit.
+
+The spec leaves some points open. ProvenFlow assumes:
+- ranges are inclusive (`start_line` to `end_line`, 1-based);
+- contributors `ai` and `mixed` (AI output a person edited) are agent-written, while `human` and
+  `unknown` are not. A range's own `contributor` overrides its conversation's;
+- a record in a file with no `vcs` is about the files as they are in the working tree;
+- the `version` is not checked, because the spec's own example (`0.1.0`) fails its schema's pattern.
+
+Malformed input does not stop the review. A line that is not JSON, a record without a `files`
+array or whose `vcs.revision` is not a string, and a file entry, conversation or range of the wrong
+shape (a `null` entry, `conversations` or `ranges` that is not an array, a contributor that is not
+an object) are each skipped. The valid records and entries around them still count. The review's
+notes say how many were skipped and where, such as
+`.agent-trace/a.json: files[1].conversations[0]: not a conversation with a ranges array`.
+
+Storage is up to each tool, so records written elsewhere need a step that copies them to
+`.agent-trace/` or adds them as notes. `content_hash` is not used.
 
 ## Coding agents: MCP server, hooks, setup steps
 
@@ -1257,14 +1658,92 @@ request exists (recipes in `examples/ci/`):
   widget) and `report.sarif` in `sast` (`examples/ci/gitlab-ci.yml`).
 - **reviewdog** (GitHub, GitLab, Gerrit, Bitbucket, Gitea): `reviewdog -f=rdjson
   -filter-mode=added < report.rdjson` (`examples/ci/reviewdog.yml`).
+- **Azure DevOps:** `pflow review --azure` (below).
 - **Anything else:** the exit code (5 on new findings), `report.sarif` and `report.json`.
+
+### Azure DevOps pull requests
+
+`pflow review . --azure --new-only`, in an Azure Pipelines run that validates a pull request,
+posts the review to the pull request in Azure Repos:
+- a **status** `code-review/provenflow`: `succeeded`, or `failed` when a finding fails the check
+  (`--fail-on`, and the stricter policy on agent-written lines), with the counts in its description
+  and a link to the run. A branch policy (Status checks) can require it. It is posted on the
+  pull request's **iteration** whose source commit the run analysed
+  (`SYSTEM_PULLREQUEST_SOURCECOMMITID`), not on the pull request as a whole. A slow run for an
+  older push therefore cannot stand for a newer one, and the policy can expire the status when the
+  source branch changes ("Reset status whenever there are new changes"). When no iteration has that
+  commit, no status is posted. When the review cannot be posted (a token without the permission,
+  Azure DevOps unavailable), ProvenFlow tries to set the status to `error` and `pflow review` exits
+  with 1, whatever the findings, so the build validation does not pass without its status.
+- one **comment thread** per new finding, on its line of the changed file: the same text as the
+  GitHub comments, with verified changes as plain code blocks (Azure Repos has no one-click
+  suggestion). Threads Azure DevOps refuses are folded into the summary.
+- one **summary thread**, edited in place on each run (closed, so it does not block a "comments
+  resolved" policy).
+
+Re-runs do not repeat themselves: each thread carries the same hidden marker as the GitHub
+comments. A finding reported before gets no new thread. When it is gone, its thread gets a reply
+"✓ No longer reported at `<commit>`" and the status *fixed*.
+
+It reads the run's predefined variables: `SYSTEM_COLLECTIONURI`, `SYSTEM_TEAMPROJECT`,
+`BUILD_REPOSITORY_ID`, `SYSTEM_PULLREQUEST_PULLREQUESTID`, `SYSTEM_PULLREQUEST_SOURCECOMMITID` and
+`BUILD_BUILDID`. The base defaults to the target branch (`SYSTEM_PULLREQUEST_TARGETBRANCH`, as
+`origin/<branch>`), so check out with `fetchDepth: 0`. The token is `System.AccessToken`, which a
+step only gets when its `env` maps it:
+
+```yaml
+- checkout: self
+  fetchDepth: 0
+- script: node /tmp/provenflow/packages/server/out/cli.js review . --azure --new-only --fail-on error
+  env:
+    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+```
+
+The whole pipeline is in `examples/ci/azure-pipelines.yml`. The project's build service needs
+**Contribute to pull requests** on the repository (Project settings > Repositories > Security).
+
+## Releases and their provenance
+
+A version tag (`v0.2.1`) runs `.github/workflows/release.yml`. It checks that the tag names the
+version of every package, builds what a release ships, and attaches it to the GitHub release of the
+tag:
+- the npm packages, as `npm pack` writes them: `provenflow-language-<version>.tgz`,
+  `provenflow-extract-<version>.tgz` and `provenflow-server-<version>.tgz` (the `pflow` CLI);
+- the VS Code extension, `provenflow-vscode-<version>.vsix`;
+- the JetBrains plugin, `provenflow-jetbrains-<version>.zip`;
+- `SHA256SUMS.txt`, the SHA-256 checksum of each.
+
+When the release does not exist yet, it is created with notes generated from the pull requests.
+When it exists, only its files are added or replaced; its notes stay as they were written.
+
+Every file, the checksums included, gets a **SLSA build provenance** attestation
+(`actions/attest-build-provenance`). It is signed through Sigstore with the workflow's identity and
+records the repository, the workflow, the tag and the commit it was built from. `desktop.yml` does
+the same for the desktop installers it builds on the tag. To verify a file you downloaded:
+
+```sh
+gh attestation verify provenflow-vscode-0.2.1.vsix --repo belkassaby/provenflow
+sha256sum -c SHA256SUMS.txt --ignore-missing      # or: shasum -a 256 -c SHA256SUMS.txt
+```
+
+`gh attestation verify` fails unless the file was built by a workflow of this repository. Add
+`--signer-workflow belkassaby/provenflow/.github/workflows/release.yml` to also require the release
+workflow.
+
+The npm packages are marked `"private": true`, so they are attached to the release and not
+published. The `npm` job publishes each package that is no longer private with
+`npm publish --provenance`, and only when the repository has an `NPM_TOKEN` secret. The VS Code
+extension and the JetBrains plugin are published to their marketplaces by the same workflow (see
+[docs/vscode.md](vscode.md#publishing) and [docs/jetbrains.md](jetbrains.md#publishing)).
 
 ## Trends over time: pflow trends
 
 Each `pflow extract`, and each analysis in the editor, adds a line of measures to the code base's
 history (`.provenflow/history.jsonl`, or the config's `"history": "path"`; `false` or `--no-history`
 keeps none): the date and commit, errors, warnings and notes, findings per category, duplicated
-code, complexity, false properties and coverage. report.md shows how they moved in a **Trends**
+code, complexity, false properties, coverage and, from the git history, the hotspots only one author
+changed, the files mostly by authors who left and the coupled files across parts. report.md shows how
+they moved in a **Trends**
 section, and so does:
 
 ```sh
@@ -1278,6 +1757,33 @@ Each measure shows its first and latest value, the change, and a sparkline of ev
 measured twice keeps its latest measure. `--backfill` analyses the older versions from git without
 checking them out (no analysers, no replay), so it changes nothing in the working tree. `.provenflow/`
 is gitignored: in CI, keep the history in the cache or point `history` at a committed file.
+
+### A dashboard: `pflow trends --html`
+
+```sh
+pflow trends --html dashboard.html                       # this code base
+pflow trends --projects --html site/index.html --report-url '{project}/report.md'
+```
+
+`--html <file>` writes the trends as one self-contained static page instead of Markdown:
+
+- a chart of each measure over the runs (errors, warnings, duplicated code, complexity, false
+  properties, coverage, single-author hotspots, files of authors who left, coupled files across
+  parts, code lines), with the values in a table under each chart and on hover over each point;
+- with several code bases (`--projects`, or several folders), their latest measures side by side,
+  each with a sparkline;
+- the latest analysis of each code base, from its `.provenflow/extract/report.json`: findings, the
+  top hotspots, the hotspots only one author changed, the files of authors who left and the coupled
+  files across parts;
+- a link to each report: `--report-url` (`{project}` is replaced by the code base's folder name), or
+  else the path of its `.provenflow/extract/report.md` from the page.
+
+The page has no script, font or external resource (its Content-Security-Policy forbids them), so it
+works offline and can be published as is. The charts are inline SVG, it follows the system's light
+or dark mode, and every name in it is escaped. `examples/ci/pages-dashboard.yml` is a workflow that
+analyses the default branch, keeps the history in the Actions cache (backfilling 12 commits on the
+first run) and publishes the dashboard with the latest report to GitHub Pages. The report names
+authors as git does: for a public page, set `"hotspots": { "ownership": { "anonymous": true } }`.
 
 ## Every verified fix as one pull request: pflow fix-pr
 
@@ -1399,7 +1905,7 @@ What a team adopting ProvenFlow in CI should know:
   tokens (Type-3). It does not find code that does the same thing written differently (Type-4).
 - **Coverage** is read from reports; ProvenFlow does not run the tests to produce them. Mutation
   testing runs the project's tests once per mutant, so it is opt-in.
-- **Agent attribution** relies on commit trailers and Git AI notes; an agent that commits under a
-  person's name, without a trailer, is not recognised.
+- **Agent attribution** relies on commit trailers, Git AI notes and Agent Trace records; an agent
+  that commits under a person's name, without a trailer or a record, is not recognised.
 
 The research behind these choices is in [ai-code-guardrails.md](ai-code-guardrails.md).

@@ -12,8 +12,12 @@ import type { Churn } from './churn.js';
 import { complexityFindings, type ComplexityLimits } from './complexity.js';
 import { coveredShare, readCoverage, untestedComplexFunctions, type Coverage } from './coverage.js';
 import { dependencyFindings } from './dependencies.js';
+import { analyseGitHistory } from './git-history.js';
+import type { CouplingMetrics } from './coupling.js';
+import type { OwnershipMetrics } from './ownership.js';
 import { analyseDuplication, functionLabel, type Clone } from './duplication.js';
 import { namingFindings, type Convention } from './naming.js';
+import { bugFindings, subjectsBy } from './bugs.js';
 import { practiceFindings } from './practices.js';
 import { STANDARDS } from './standards.js';
 import { codeLines, isGenerated, tokenize, type Token } from './tokens.js';
@@ -23,8 +27,11 @@ export { findClones, functionLabel, similarFunctions, similarToSnippet, type Clo
 export { STANDARDS, standardOf, type LanguageStandard } from './standards.js';
 export { shapeOf, restyle, dominant } from './naming.js';
 export { tokenize } from './tokens.js';
-export { DEFAULT_CHURN_MONTHS, readChurn, type Churn } from './churn.js';
+export { DEFAULT_CHURN_MONTHS, readChurn, type Churn, type GitCommit } from './churn.js';
+export { DEFAULT_INACTIVE_MONTHS, type FileOwnership, type ModuleOwnership, type OwnershipMetrics } from './ownership.js';
+export { DEFAULT_COUPLING, type CoupledPair, type CouplingMetrics } from './coupling.js';
 export { deleteLinesEdit, rethrowEdit, uniqueEdit } from './practices.js';
+export { BUG_RULES, bugEdit, FIXABLE_BUGS } from './bugs.js';
 
 export interface QualityMetrics {
     files: number;
@@ -46,6 +53,10 @@ export interface QualityMetrics {
     hotspots: Hotspot[];
     /** The history the hotspots were weighed with. */
     churn?: { months: number; commits: number };
+    /** Who changed each file and module in that history, and the knowledge at risk. */
+    ownership?: OwnershipMetrics;
+    /** Files changed in the same commits of that history. */
+    coupling?: CouplingMetrics;
 }
 
 export interface Hotspot {
@@ -93,12 +104,7 @@ export function analyseQuality(facts: Facts, config: ProvenflowConfig, read: (fi
     const languageOf = new Map(facts.modules.map(m => [m.file, m.language]));
     const testFiles = new Set(facts.modules.filter(m => m.isTest).map(m => m.file));
     const isTest = (file: string) => testFiles.has(file) || isTestFile(file);
-    const texts = new Map<string, string>();
-    for (const f of facts.files) {
-        const t = read(f);
-        // An empty file is one that does not exist in this version (pflow compare --base empties added files).
-        if (t?.trim()) texts.set(f, t);
-    }
+    const texts = readTexts(facts.files, read);
     const generated = new Set([...texts].filter(([, t]) => isGenerated(t)).map(([f]) => f));
     const skip = (file: string) => isTest(file) || generated.has(file);
     const tokens = new Map<string, Token[]>();
@@ -123,7 +129,9 @@ export function analyseQuality(facts: Facts, config: ProvenflowConfig, read: (fi
     findings.push(...naming.findings);
 
     // Practices and code smells (empty handlers, commented-out code, train wrecks, flag arguments, magic numbers)
-    findings.push(...practiceFindings(sourceFiles.map(file => ({ file, text: texts.get(file)!, tokens: tokens.get(file)! })), functions));
+    // and correctness bugs and unsafe API uses (TypeScript, JavaScript, Python)
+    const practiceSources = sourceFiles.map(file => ({ file, text: texts.get(file)!, tokens: tokens.get(file)! }));
+    findings.push(...practiceFindings(practiceSources, functions), ...bugFindings(practiceSources, facts.issues ?? [], subjectsBy(functions)));
 
     // Dependencies
     if (config.dependencies !== false) findings.push(...dependencyFindings(facts, skip));
@@ -134,7 +142,19 @@ export function analyseQuality(facts: Facts, config: ProvenflowConfig, read: (fi
     findings.push(...untested);
 
     const metrics = measure({ functions, sourceFiles, tokens, isTest, duplication, findings, limitsOf, languageOf, conventions: naming.conventions, coverage, config, churn: options.churn });
-    return { findings, metrics, clones: duplication?.clones ?? [], conventions: naming.conventions, coverage, notes };
+    const { findings: coupled, ...history } = analyseGitHistory(facts, config, options.churn, skip, metrics.hotspots.map(h => h.file));
+    findings.push(...coupled);
+    return { findings, metrics: { ...metrics, ...history }, clones: duplication?.clones ?? [], conventions: naming.conventions, coverage, notes };
+}
+
+/** The text of each file; an empty file is one that does not exist in this version (pflow compare --base empties added files). */
+function readTexts(files: string[], read: (file: string) => string | undefined): Map<string, string> {
+    const texts = new Map<string, string>();
+    for (const f of files) {
+        const t = read(f);
+        if (t?.trim()) texts.set(f, t);
+    }
+    return texts;
 }
 
 /** The coverage reports of the config and the options, and the complex functions they leave untested. */

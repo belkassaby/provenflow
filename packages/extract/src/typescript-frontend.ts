@@ -13,6 +13,8 @@ import { isTestFile } from './scan.js';
 import { SourceContext } from './typescript-context.js';
 import { ResourceFacts } from './typescript-resources.js';
 import { ShapeFacts } from './typescript-shapes.js';
+import { taintFlowsOf } from './typescript-taint.js';
+import { typedIssue } from './typescript-issues.js';
 import { synthesizeTemplates, type TemplateHandler } from './typescript-templates.js';
 import { COMPILER_OPTIONS, enclosingFunction, eventName, isFunctionLike, memberName, rel, skipParens } from './typescript-util.js';
 
@@ -63,6 +65,7 @@ export function extractTypeScript(root: string, files: string[], overrides?: Map
     extractor.resolveParameters(sources);
     extractor.finish();
     facts.files.push(...sources.map(sf => rel(root, sf)));
+    for (const sf of sources) if (!isTestFile(rel(root, sf))) facts.taintFlows.push(...taintFlowsOf(sf, rel(root, sf)));
     return facts;
 }
 
@@ -221,6 +224,14 @@ class Extractor {
             if (fact) this.facts.functions.push(fact);
         }
         if (ts.isSwitchStatement(node)) this.switchFact(node);
+        this.issueFact(node);
+    }
+
+    /** A bug pattern the type checker shows (typescript-issues.ts), outside tests and synthesized templates. */
+    private issueFact(node: ts.Node): void {
+        if (this.ctx.test || this.ctx.handlerOf(node)) return;
+        const issue = typedIssue(node, this.checker);
+        if (issue) this.facts.issues.push({ rule: issue.rule, loc: this.ctx.loc(issue.node), text: issue.node.getText().split('\n')[0].trim() });
     }
 
     // ---------------------------------------------------------------- states

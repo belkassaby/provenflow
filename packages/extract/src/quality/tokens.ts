@@ -13,6 +13,8 @@ export interface Token {
     norm: string;
     kind: 'id' | 'kw' | 'lit' | 'op';
     line: number;
+    /** Offset of the token's first character in the text. */
+    start: number;
 }
 
 const KEYWORDS = new Set(
@@ -63,8 +65,8 @@ export function tokenize(text: string, file: string): Token[] {
     return s.out;
 }
 
-function push(s: Scan, t: Omit<Token, 'line'>, line = s.line): void {
-    if (!s.skipping) s.out.push({ ...t, line });
+function push(s: Scan, t: Omit<Token, 'line' | 'start'>, line = s.line): void {
+    if (!s.skipping) s.out.push({ ...t, line, start: s.i });
 }
 
 const whitespace: Scanner = s => {

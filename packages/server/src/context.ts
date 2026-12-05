@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { providerFromSpec, type PreviousRun } from '@provenflow/extract';
+import type { AuthConfig } from './auth/config.js';
 import { ExtractRuns } from './extract-runs.js';
 import { LlmSettingsStore } from './llm-settings.js';
 import type { RunnerConfig } from './nuxmv-runner.js';
@@ -23,8 +24,10 @@ export interface AppOptions {
      * loopback: anyone who can reach the API can then read the source files of any folder.
      */
     allowLocalPaths?: boolean;
-    /** LLM settings entered in the editor (only accepted by a server bound to localhost). */
+    /** LLM settings entered in the editor (only accepted by a server bound to localhost, or from an admin). */
     llmSettings?: LlmSettingsStore;
+    /** OpenID Connect sign-in and roles (a team server). Absent: the single-user server, no sign-in. */
+    auth?: AuthConfig;
 }
 
 /** Limits of an uploaded code base. */

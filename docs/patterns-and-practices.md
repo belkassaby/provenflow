@@ -15,17 +15,19 @@ What `pflow extract` and the editor's Code base review check, entry by entry. Se
 | [Command](#command) | pattern | `command-missing-undo` | on |
 | [Facade](#facade) | pattern | `facade-bypassed` | on |
 | [DRY: Don't Repeat Yourself](#dry-dont-repeat-yourself) | principle | `duplicated-code`, `similar-function`, `copied-internals` | on |
-| [Orthogonality](#orthogonality) | principle | `layer-violation`, `layer-cycle` | on |
+| [Orthogonality](#orthogonality) | principle | `layer-violation`, `layer-cycle`, `change-coupling` | on |
 | [Law of Demeter](#law-of-demeter) | principle | `train-wreck` | on |
 | [Tell, Don't Ask](#tell-dont-ask) | principle | `oop-mutates-foreign-object` | on |
 | [No Global Data](#no-global-data) | principle | `fp-mutable-global`, `oop-mutable-global` | on |
 | [Transforming Programming](#transforming-programming) | principle | `fp-mutates-argument`, `fp-writes-outer-state`, `fp-class` | on |
 | [Inheritance Tax](#inheritance-tax) | principle | `deep-inheritance` | on |
-| [Dead Programs Tell No Lies](#dead-programs-tell-no-lies) | principle | `empty-catch` | on |
-| [Assertive Programming](#assertive-programming) | principle | `non-exhaustive-dispatch` | on |
+| [Dead Programs Tell No Lies](#dead-programs-tell-no-lies) | principle | `empty-catch`, `lost-error-cause`, `return-in-finally`, `bare-except` | on |
+| [Assertive Programming](#assertive-programming) | principle | `non-exhaustive-dispatch`, `switch-fall-through` | on |
 | [Finish What You Start](#finish-what-you-start) | principle | `resource-leak`, `release-not-guaranteed` | on |
 | [Shared State Is Incorrect State](#shared-state-is-incorrect-state) | principle | `stale-write-after-await` | on |
-| [Naming Things](#naming-things) | principle | `naming-convention` | on |
+| [Await Every Promise](#await-every-promise) | principle | `floating-promise`, `async-foreach`, `async-promise-executor` | on |
+| [Use the Safe API](#use-the-safe-api) | principle | `deprecated-buffer-constructor`, `string-timer`, `insecure-random`, `weak-password-hash`, `tls-verification-disabled`, `unsafe-yaml-load`, `unsafe-deserialization`, `subprocess-shell`, `insecure-temp-file`, `naive-utc-datetime`, `redos-regex` | on |
+| [Naming Things](#naming-things) | principle | `naming-convention`, `builtin-shadowing` | on |
 | [Test to Code](#test-to-code) | principle | `untested-complex-function`, `uncovered-change`, `change-without-test`, `mutant-survived` | on |
 | [God Class](#god-class) | anti-pattern | `god-class` | on |
 | [Long Function](#long-function) | anti-pattern | `long-function` | on |
@@ -35,6 +37,9 @@ What `pflow extract` and the editor's Code base review check, entry by entry. Se
 | [Cyclic Dependency](#cyclic-dependency) | anti-pattern | `import-cycle` | on |
 | [Commented-Out Code](#commented-out-code) | anti-pattern | `commented-out-code` | on |
 | [Flag Argument](#flag-argument) | anti-pattern | `flag-argument` | on |
+| [Language Trap](#language-trap) | anti-pattern | `for-in-array`, `array-delete`, `numeric-sort-without-comparator`, `parseint-without-radix`, `mutable-default-argument`, `assert-on-tuple`, `fstring-without-placeholders` | on |
+| [Suspicious Comparison](#suspicious-comparison) | anti-pattern | `nan-comparison`, `self-comparison`, `invalid-typeof`, `negated-instanceof`, `assignment-in-condition`, `loose-equality`, `literal-identity-comparison`, `none-equality`, `boolean-equality` | on |
+| [Dead Code](#dead-code) | anti-pattern | `unreachable-code`, `self-assignment`, `duplicate-key`, `duplicate-case`, `identical-branches`, `debugger-statement` | on |
 | [Magic Number](#magic-number) | anti-pattern | `magic-number` | off |
 
 ## Design patterns
@@ -464,7 +469,7 @@ After:
 export function price(...) { ... } // returns a value; the UI decides how to show it
 ```
 
-**What ProvenFlow checks.** Checks every import against the layers declared in provenflow.config.json, and reports cycles between layers. Rules: `layer-violation`, `layer-cycle`.
+**What ProvenFlow checks.** Checks every import against the layers declared in provenflow.config.json, and reports cycles between layers. From the git history, reports files in different layers or packages that keep changing in the same commits with no import between them (change coupling): a dependency the code does not show. Rules: `layer-violation`, `layer-cycle`, `change-coupling`.
 
 **Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 10: Orthogonality. Related: [Law of Demeter](#law-of-demeter), [Cyclic Dependency](#cyclic-dependency), [Facade](#facade).
 
@@ -663,7 +668,7 @@ try {
 }
 ```
 
-**What ProvenFlow checks.** Finds empty handlers in every supported language: catch {}, except: pass, rescue with no body, if err != nil {}. Handlers holding a comment are taken as deliberate. Rules: `empty-catch`. Automatic fix: Rethrows the caught error (raise in Python), for review: if the error is expected, handle it instead.
+**What ProvenFlow checks.** Finds empty handlers in every supported language: catch {}, except: pass, rescue with no body, if err != nil {}. Handlers holding a comment are taken as deliberate. In TypeScript, JavaScript and Python, also reports handlers that replace the caught error without keeping it as the cause, a return in a finally block (which discards the error), and Python's bare except:, which also catches Ctrl+C and sys.exit(). Rules: `empty-catch`, `lost-error-cause`, `return-in-finally`, `bare-except`. Automatic fix: Rethrows the caught error (raise in Python), for review: if the error is expected, handle it instead. Passes the caught error as the cause (new Error(message, { cause }), raise … from error), and catches Exception instead of everything.
 
 **Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 24: Dead Programs Tell No Lies. Related: [Assertive Programming](#assertive-programming).
 
@@ -699,7 +704,7 @@ switch (shape.kind) {
 }
 ```
 
-**What ProvenFlow checks.** Reports switches and if-chains over an enum or union type that miss values and have no default, with a verified fix adding the missing cases. Rules: `non-exhaustive-dispatch`. Automatic fix: Adds the missing cases (verified by re-running the checks and the build).
+**What ProvenFlow checks.** Reports switches and if-chains over an enum or union type that miss values and have no default, with a verified fix adding the missing cases. In TypeScript and JavaScript, also reports a case that runs into the next one without a comment saying it falls through. Rules: `non-exhaustive-dispatch`, `switch-fall-through`. Automatic fix: Adds the missing cases (verified by re-running the checks and the build).
 
 **Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 25: Assertive Programming; [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 23: Design by Contract. Related: [Dead Programs Tell No Lies](#dead-programs-tell-no-lies), [State](#state).
 
@@ -772,6 +777,78 @@ if (this.state === 'idle') {
 
 **Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 34: Shared State Is Incorrect State; [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 33: Breaking Temporal Coupling. Related: [No Global Data](#no-global-data).
 
+### Await Every Promise
+
+`await-every-promise` · **Every promise is awaited, returned, or given a handler for its rejection: none is left floating.**
+
+A call that returns a promise, used as a statement, starts work nobody waits for. The code after it runs before it is done, and when it fails the error becomes an unhandled rejection: logged at best, a crash of the Node process at worst, and never where the call was made. forEach with an async callback and an async Promise executor drop promises the same way, less visibly.
+
+**How it works.** Await the promise (or return it to the caller, who awaits it). Run several at once with Promise.all. When work really should go on in the background, say so: end it with .catch handling the error, or mark it with void and a comment.
+
+**When to use it.** For every call of an async function or of an API returning a promise.
+
+**When not to.** Fire-and-forget work whose failure truly does not matter (a best-effort log line) can be marked with void; that is a decision the code should state, not an accident.
+
+Before:
+
+```ts
+async function checkout(cart: Cart) {
+    saveOrder(cart); // runs on its own; a failure is lost
+    cart.items.forEach(async item => {
+        await reserve(item); // forEach does not wait
+    });
+    return 'done';
+}
+```
+
+After:
+
+```ts
+async function checkout(cart: Cart) {
+    await saveOrder(cart);
+    await Promise.all(cart.items.map(item => reserve(item)));
+    return 'done';
+}
+```
+
+**What ProvenFlow checks.** With the TypeScript type checker, reports calls whose value is a promise used as a statement without await, return, void, .catch or a rejection handler (tests left out); on the syntax tree, forEach with an async callback and new Promise with an async executor. Rules: `floating-promise`, `async-foreach`, `async-promise-executor`.
+
+**Sources.** [typescript-eslint](https://typescript-eslint.io/rules/no-floating-promises/), no-floating-promises, no-misused-promises; [ESLint](https://eslint.org/docs/latest/rules/no-async-promise-executor), no-async-promise-executor; [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 24: Dead Programs Tell No Lies. Related: [Dead Programs Tell No Lies](#dead-programs-tell-no-lies), [Shared State Is Incorrect State](#shared-state-is-incorrect-state).
+
+### Use the Safe API
+
+`use-the-safe-api` · **Where a library offers a safe and an unsafe way to do the same thing, call the safe one.**
+
+Many APIs keep an old or convenient form that is unsafe by default: yaml.load builds arbitrary objects, pickle runs code while loading, shell=True hands the command to a shell, mktemp returns a name another process can take, verify=False accepts any certificate, Math.random and random make guessable secrets, MD5 hashes passwords that brute force recovers, new Buffer hands out old memory, a timer given a string evaluates it. Each is one call that reads like the safe one.
+
+**How it works.** Call the safe counterpart: yaml.safe_load, a data-only format, an argument list without a shell, mkstemp, verification with the right CA, crypto.getRandomValues or the secrets module, scrypt or Argon2, Buffer.from or Buffer.alloc, a function for the timer. Write regular expressions whose repetitions cannot match the same text in many ways.
+
+**When to use it.** For every call of these APIs, whatever the data: the check is on the API, not on where the data comes from.
+
+**When not to.** Data that never crosses a trust boundary (a pickle the program wrote itself a moment ago, a test certificate in a test) may justify the unsafe form: suppress the finding in provenflow.config.json "ignore" with the reason.
+
+Before:
+
+```python
+config = yaml.load(text)
+subprocess.run(f"tar czf {name}.tgz {folder}", shell=True)
+session_token = "".join(random.choice(ALPHABET) for _ in range(32))
+requests.get(url, verify=False)
+```
+
+After:
+
+```python
+config = yaml.safe_load(text)
+subprocess.run(["tar", "czf", f"{name}.tgz", folder])
+session_token = secrets.token_urlsafe(32)
+requests.get(url, verify=CA_BUNDLE)
+```
+
+**What ProvenFlow checks.** Patterns of API use, without following where the data comes from: in Python, yaml.load without a safe loader, pickle/marshal/shelve/dill loads, subprocess with shell=True, tempfile.mktemp, datetime.utcnow, verify=False and unverified SSL contexts; in TypeScript and JavaScript, new Buffer, timers given strings, rejectUnauthorized: false and NODE_TLS_REJECT_UNAUTHORIZED=0; in both, random numbers stored under a secret's name (token, password, salt, nonce), MD5 or SHA-1 next to a password, and regular expressions with nested quantifiers (ReDoS). Rules: `deprecated-buffer-constructor`, `string-timer`, `insecure-random`, `weak-password-hash`, `tls-verification-disabled`, `unsafe-yaml-load`, `unsafe-deserialization`, `subprocess-shell`, `insecure-temp-file`, `naive-utc-datetime`, `redos-regex`. Automatic fix: Replaces new Buffer with Buffer.from or Buffer.alloc, and yaml.load with yaml.safe_load.
+
+**Sources.** [OWASP Top 10 (2021)](https://owasp.org/Top10/), A02 Cryptographic Failures, A08 Software and Data Integrity Failures; [Bandit](https://bandit.readthedocs.io/en/latest/plugins/index.html), B301 pickle, B306 mktemp, B324 hashlib, B501 verify=False, B506 yaml.load, B602 shell=True; [Regular expression Denial of Service (OWASP)](https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS), ReDoS. Related: [Language Trap](#language-trap).
+
 ### Naming Things
 
 `naming-things` · **Names follow one convention per kind, the project's own first, so a name says what a thing is.**
@@ -804,7 +881,7 @@ def get_order(id):
     ...
 ```
 
-**What ProvenFlow checks.** Infers the convention for each kind of name from the code (80% of at least 8 names), else applies the language's style guide, and reports names that do not fit, with the rename. Rules: `naming-convention`.
+**What ProvenFlow checks.** Infers the convention for each kind of name from the code (80% of at least 8 names), else applies the language's style guide, and reports names that do not fit, with the rename. In Python, also reports names that hide a built-in in use everywhere (list, dict, str, len, sum, max, open…) as a variable, parameter or function. Rules: `naming-convention`, `builtin-shadowing`.
 
 **Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 44: Naming Things.
 
@@ -1116,6 +1193,115 @@ bookPremiumConcert(customer);
 **What ProvenFlow checks.** Reads each function's parameter list and reports boolean parameters (all supported languages), except in setters, toggles, predicates and constructors. Rules: `flag-argument`.
 
 **Sources.** [FlagArgument (Martin Fowler, 2011)](https://martinfowler.com/bliki/FlagArgument.html), bliki; [Refactoring, 2nd edition (Martin Fowler, 2018), chapter 3: Bad Smells in Code](https://refactoring.com/catalog/), Remove Flag Argument. Related: [Long Parameter List](#long-parameter-list).
+
+### Language Trap
+
+`language-trap` · **A construct that reads like one thing and does another: write the form that says what is meant.**
+
+Every language has constructs whose obvious reading is wrong. for…in over an array yields its indexes as strings; delete on an array leaves a hole; sort() compares numbers as strings; parseInt guesses the base; a mutable default argument is shared by every call; assert (x, "message") asserts a tuple, always true; an f-string without placeholders formats nothing. The code looks right in review, and works on the first example.
+
+**How it works.** Use the construct made for the job: for…of, splice or filter, sort with a comparator, parseInt with a radix, None as the default and the value created inside, assert without parentheses, an f-string with its placeholders.
+
+**When it is reported.** Wherever one of these constructs appears.
+
+**When it is acceptable.** Rarely: when the unusual reading really is meant (sorting numeric codes as strings), say so in the code, or suppress the finding with a reason.
+
+Before:
+
+```python
+def add(item, items=[]):
+    items.append(item)
+    assert (len(items) < 100, "too many")
+    return items
+```
+
+After:
+
+```python
+def add(item, items=None):
+    if items is None:
+        items = []
+    items.append(item)
+    assert len(items) < 100, "too many"
+    return items
+```
+
+**What ProvenFlow checks.** In TypeScript and JavaScript, with the type checker: for…in over an array, delete of an array element, sort() of numbers without a comparator; on the syntax tree, parseInt without a radix. In Python: mutable default arguments ([], {}, list(), dict(), set()…), assert on a tuple, f-strings without placeholders. Rules: `for-in-array`, `array-delete`, `numeric-sort-without-comparator`, `parseint-without-radix`, `mutable-default-argument`, `assert-on-tuple`, `fstring-without-placeholders`. Automatic fix: Adds the radix 10 to parseInt where the argument is already read in base 10 (a number, or a string that does not start with 0x), removes the parentheses of an asserted tuple, and drops the f of an f-string without placeholders.
+
+**Sources.** Effective Python, 2nd edition (Brett Slatkin, 2019), Item 24: Use None and Docstrings to Specify Dynamic Default Arguments; JavaScript: The Good Parts (Douglas Crockford, 2008), Appendix A: Awful Parts, Appendix B: Bad Parts; [Pylint](https://pylint.readthedocs.io/en/stable/user_guide/checkers/features.html), W0102 dangerous-default-value, W0199 assert-on-tuple, W1309 f-string-without-interpolation. Related: [Suspicious Comparison](#suspicious-comparison), [Use the Safe API](#use-the-safe-api).
+
+### Suspicious Comparison
+
+`suspicious-comparison` · **A test whose result is fixed, or not what it reads as: compare the way the language means it.**
+
+Some comparisons cannot do what they say. x === NaN is always false; a.b === a.b is always true; typeof x === "strng" never matches; !x instanceof T negates x, not the test; if (done = true) assigns. Others depend on rules few remember: "" == 0 is true, "abc" is "abc" depends on the interpreter, == None and == True can be redefined by a class. The branch they guard runs always or never, and nobody notices.
+
+**How it works.** Write the test the language means: Number.isNaN, the other operand that was meant, a typeof result that exists, !(x instanceof T), === instead of = or ==, is None in Python, == for values and is for identity.
+
+**When it is reported.** Wherever a comparison has one of these shapes.
+
+**When it is acceptable.** x !== x as a NaN test is correct but obscure: write Number.isNaN(x). In ORM queries (Model.x == None) the == builds SQL and is meant: those are left out.
+
+Before:
+
+```ts
+if (price === NaN) return;
+if (!error instanceof HttpError) throw error;
+if (count == '') reset();
+```
+
+After:
+
+```ts
+if (Number.isNaN(price)) return;
+if (!(error instanceof HttpError)) throw error;
+if (count === 0) reset();
+```
+
+**What ProvenFlow checks.** In TypeScript and JavaScript: comparisons with NaN, a value compared with itself, typeof compared with a string it never returns, a negated left operand of instanceof or in, an assignment as a whole condition, == or != against 0, '', '0', true, false or []. In Python: is with a literal, == None, == True or False, comparisons with float("nan") or math.nan. Rules: `nan-comparison`, `self-comparison`, `invalid-typeof`, `negated-instanceof`, `assignment-in-condition`, `loose-equality`, `literal-identity-comparison`, `none-equality`, `boolean-equality`. Automatic fix: Number.isNaN for a NaN comparison or for x !== x, === for ==, parentheses around a negated instanceof, == for is with a literal, is None for == None.
+
+**Sources.** [ESLint](https://eslint.org/docs/latest/rules/), use-isnan, no-self-compare, valid-typeof, no-unsafe-negation, no-cond-assign, eqeqeq; [PEP 8](https://peps.python.org/pep-0008/#programming-recommendations), Programming Recommendations: comparisons to singletons. Related: [Language Trap](#language-trap), [Dead Code](#dead-code).
+
+### Dead Code
+
+`dead-code` · **Code that can never run or never matters: delete it, or fix what it was meant to do.**
+
+Statements after a return, a second case with the same label, an object key given twice, a variable assigned to itself, an if whose branches are the same, a debugger statement left behind. Each is either noise readers must still read, or, more often, the visible trace of a bug: the code that was meant to run is not the code that runs.
+
+**How it works.** Delete what cannot run (Remove Dead Code). Where the dead code shows a mistake (a duplicated key that was meant to be another, a self-assignment missing its source), fix the mistake instead.
+
+**When it is reported.** Wherever control cannot reach a statement or a value is overwritten before anything reads it.
+
+**When it is acceptable.** Function declarations after a return are hoisted and do run: they are not reported.
+
+Before:
+
+```ts
+function label(kind: Kind) {
+    switch (kind) {
+        case 'open': return 'Open';
+        case 'open': return 'Reopened';
+    }
+    return 'Closed';
+    log(kind);
+}
+```
+
+After:
+
+```ts
+function label(kind: Kind) {
+    switch (kind) {
+        case 'open': return 'Open';
+        case 'reopened': return 'Reopened';
+    }
+    return 'Closed';
+}
+```
+
+**What ProvenFlow checks.** On the syntax tree of TypeScript and JavaScript, and on the statements of Python: statements after return, throw, break or continue, self-assignments, debugger statements and breakpoint() calls; in TypeScript and JavaScript also duplicate object keys, duplicate case labels and conditions whose branches are identical. Rules: `unreachable-code`, `self-assignment`, `duplicate-key`, `duplicate-case`, `identical-branches`, `debugger-statement`. Automatic fix: Deletes unreachable statements and debugger statements.
+
+**Sources.** [Refactoring, 2nd edition (Martin Fowler, 2018), chapter 3: Bad Smells in Code](https://refactoring.com/catalog/), Remove Dead Code; [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 3: Software Entropy (Don't Live with Broken Windows). Related: [Commented-Out Code](#commented-out-code), [Suspicious Comparison](#suspicious-comparison).
 
 ### Magic Number
 

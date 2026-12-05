@@ -26,7 +26,8 @@
   "dependencies": {
     "@provenflow/extract": "0.2.1",
     "@provenflow/language": "0.2.1",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "jose": "6.3.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",

@@ -19,7 +19,7 @@
     "rules"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.json && cp src/python_facts.py out/",
+    "build": "tsc -b tsconfig.json && cp src/python_facts.py src/python_taint.py out/",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

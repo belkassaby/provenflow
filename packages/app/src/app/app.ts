@@ -18,6 +18,7 @@ import { Inspector } from './inspector/inspector';
 import { NuxmvApi } from './nuxmv-api';
 import { OutputPanel } from './output-panel/output-panel';
 import { ProblemsList } from './problems-list/problems-list';
+import { ServerSession } from './server-session';
 import { PropertiesPanel } from './properties-panel/properties-panel';
 import { Splitter } from './splitter/splitter';
 import { TextEditor } from './text-editor/text-editor';
@@ -52,6 +53,8 @@ export class App implements OnInit {
     readonly codeReport = inject(CodeImport);
     readonly codeExport = inject(CodeExport);
     readonly theme = inject(ThemeService);
+    /** The signed-in user and role on a team server (nothing on a single-user one). */
+    readonly session = inject(ServerSession);
     private readonly desktop = inject(DesktopBridge);
     /** In an IDE tab: the document only, without the menu bar and the tabs (the IDE has them). */
     readonly embedded = this.desktop.embedded;
@@ -87,6 +90,8 @@ export class App implements OnInit {
     });
 
     constructor() {
+        // Before any request: the CSRF token on changes, and the sign-in page on a 401.
+        this.session.install();
         // Opening a counterexample, or starting a simulation or a live session, brings its panel to
         // the front once (not on every step, so other tabs stay usable meanwhile).
         const active = computed(() => (this.store.live() ? 'live' : this.store.simulation() ? 'sim' : this.store.trace() ? 'trace' : ''));
@@ -114,6 +119,7 @@ export class App implements OnInit {
     }
 
     ngOnInit(): void {
+        void this.session.refresh();
         void this.api.refreshStatus();
     }
 

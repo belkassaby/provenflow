@@ -13,6 +13,7 @@ import { mergeFacts, type Facts } from './ir.js';
 import { analyseArchitecture, type ArchitectureResult } from './architecture.js';
 import { buildLifecycles } from './lifecycles.js';
 import { vulnerableDependencies, type AdvisoryResult } from './advisories/osv.js';
+import { dependencyLicences, licencePolicyOn } from './advisories/licences.js';
 import { modelDrift } from './c4/index.js';
 import { confirmUnreachableInC, runAnalyzers, type AnalyzerOutput, type ToolRun } from './analyzers/index.js';
 import { ChangeChecker, detectChecks } from './buildcheck.js';
@@ -31,9 +32,12 @@ import { analysePatterns, checkExpectations, declaredInCode, gradePatternFinding
 import { extractPython } from './python-frontend.js';
 import { analyseQuality, readChurn, type Churn, type QualityMetrics, type QualityResult } from './quality/index.js';
 import { selectFindings, selectionNotes, selectPatterns } from './catalogue/index.js';
-import { listSourceFiles, matchesAny, sourceFilter } from './scan.js';
+import { isTestFile, listProjectFiles, listSourceFiles, matchesAny, SCRIPT_EXTENSIONS, sourceFilter } from './scan.js';
+import { securityFindings, securityScanned } from './security/index.js';
+import { taintEnabled, taintFindings, withoutTaintDuplicates } from './taint.js';
 import { extractTreeSitter, TREE_SITTER_EXTENSIONS } from './treesitter/frontend.js';
 import { extractTypeScript } from './typescript-frontend.js';
+import { scriptTaintFlows } from './typescript-taint.js';
 import { verifyModels, type Checker, type SpecVerdict } from './verify.js';
 
 import { fixWithoutLlm as fixFromAnalysis, type ChangeEvent as SingleChangeEvent, type SingleChange as SingleChangeResult } from './single-change.js';
@@ -137,8 +141,9 @@ export async function extractProject(folder: string, options: ExtractOptions = {
         progress('verify', `Checking model ${i + 1}/${n} with ${options.checker ? 'nuXmv' : 'the explicit-state checker'}: ${m.subject} (${m.model.specs.length} properties)…`, i, n)
     );
     const drift = driftPhase(run);
-    const analysed = withAdvisories(await analyzersPhase(run, facts), await advisoriesPhase(run));
+    const analysed = withAdvisories(await analyzersPhase(run, facts), await advisoriesPhase(run, facts));
     const tools = { ...analysed, notes: [...analysed.notes, ...drift.notes] };
+    const taint = taintPhase(run, facts);
 
     let findings = dedupe([
         ...machines.findings,
@@ -148,11 +153,13 @@ export async function extractProject(folder: string, options: ExtractOptions = {
         ...architecture.findings,
         ...paradigm.findings,
         ...quality.findings,
+        ...securityPhase(run),
         ...verification.findings,
+        ...taint,
         ...tools.findings,
         ...drift.findings
     ]);
-    findings = selectFindings(applyIgnores(gradePatternFindings(findings, instances), config), config).sort(bySeverity);
+    findings = withoutTaintDuplicates(selectFindings(applyIgnores(gradePatternFindings(findings, instances), config), config)).sort(bySeverity);
     const fixes = await fixesPhase(run, findings, { facts, models, verification, tools, llm, record });
     findings = await confirmPhase(run, fixes.findings, models, facts);
 
@@ -217,6 +224,13 @@ function analyses(run: Run, facts: Facts) {
         paradigm: analyseParadigm(facts, config),
         quality: analyseQuality(facts, config, run.readFile, { coverageReports: run.options.coverage, churn: churnOf(run) })
     };
+}
+
+/** ProvenFlow's own taint analysis: the flows the front ends found, and those of the JavaScript files (which no front end reads). */
+function taintPhase(run: Run, facts: Facts): Finding[] {
+    if (!taintEnabled(run.config)) return [];
+    const scripts = listSourceFiles(run.root, run.config.include, run.config.exclude, SCRIPT_EXTENSIONS).filter(f => !isTestFile(f));
+    return taintFindings([...facts.taintFlows, ...scriptTaintFlows(run.root, scripts, run.readFile)], run.config);
 }
 
 /** The commits per file, for the hotspots; not for a check of a proposed change or another version (overrides). */
@@ -319,6 +333,13 @@ async function runInstalledAnalyzers(run: Run, facts: Facts, changedSources: str
     }
 }
 
+/** ProvenFlow's own security checks (secrets, infrastructure as code), on every file of the project, not only its source files. */
+function securityPhase(run: Run): Finding[] {
+    const { root, config, options } = run;
+    const restored = [...(options.overrides ?? [])].filter(([, text]) => text.trim()).map(([f]) => f);
+    return securityFindings(listProjectFiles(root, config.exclude, restored).filter(securityScanned(config)), run.readFile, config);
+}
+
 /** Where the code base's own C4 model (workspace.dsl) and its code disagree; not for a proposed change or another version. */
 function driftPhase(run: Run): { findings: Finding[]; notes: string[] } {
     const { config, options } = run;
@@ -331,13 +352,18 @@ function driftPhase(run: Run): { findings: Finding[]; notes: string[] } {
     }
 }
 
-/** Known vulnerabilities of the locked dependency versions (osv.dev), when asked for; not when checking a proposed change. */
-async function advisoriesPhase(run: Run): Promise<AdvisoryResult | undefined> {
+/** Known vulnerabilities of the locked dependency versions (osv.dev) and their licences, when asked for; not when checking a proposed change. */
+async function advisoriesPhase(run: Run, facts: Facts): Promise<AdvisoryResult | undefined> {
     const { root, config, options, progress } = run;
     const advisories = { ...config.advisories, osv: options.osv || config.advisories?.osv };
-    if (!advisories.osv || options.rerunOf) return undefined;
+    if (options.rerunOf || (!advisories.osv && !licencePolicyOn(advisories.licenses))) return undefined;
+    // Another version (a review's base) has its own lockfiles: read them as it has them.
+    const lockfiles = { read: run.readFile, extra: [...(options.overrides?.keys() ?? [])] };
+    const licences = dependencyLicences(root, advisories, config.exclude, lockfiles);
+    if (!advisories.osv) return licences;
     await progress('analyzers', 'Asking the OSV database about the locked dependency versions…');
-    return vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude });
+    const osv = await vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude, facts, lockfiles });
+    return { findings: [...osv.findings, ...licences.findings], notes: [...osv.notes, ...licences.notes] };
 }
 
 function withAdvisories(tools: AnalyzerOutput, advisories: AdvisoryResult | undefined): AnalyzerOutput {

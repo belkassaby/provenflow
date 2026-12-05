@@ -15,6 +15,11 @@ AI-generated code base, or a pull request:
 - it extracts the code's state machines, resource lifecycles, design-pattern contracts and layer
   dependencies, in TypeScript/JavaScript (with Angular templates), Python, Java, Kotlin, Groovy,
   Scala, C, C++, C#, Go, Rust, Swift, Ruby, PHP and R, and checks them with nuXmv;
+- it looks for hardcoded secrets (masked in every output) and insecure infrastructure as code
+  (Dockerfiles, GitHub Actions workflows, Terraform) itself, with no tool to install;
+- it follows untrusted input (requests, route parameters; the command line on request) to injection, path
+  traversal, XSS, open-redirect, deserialisation and SSRF sinks in TypeScript/JavaScript and Python,
+  with its own taint analysis (no external tool);
 - it runs the analysers that are installed alongside: Semgrep (security and dataflow), Infer (heap),
   ESBMC/CBMC and Kani (memory safety, proved per function);
 - each finding comes with the code path that shows it (confirmed by replaying it on the real code
@@ -31,17 +36,25 @@ AI-generated code base, or a pull request:
   `fix-pr` input);
 - it checks what AI-generated code most often gets wrong: duplicated code and re-implemented
   helpers, complexity (Cognitive Complexity, nesting), naming conventions, imports of packages that
-  do not exist, known vulnerabilities of the locked dependency versions (from
-  [OSV](https://osv.dev), opt-in), and changed lines no test runs or checks (coverage reports,
-  mutation testing). Hotspots rank complex functions by how often git says their file changes, and
+  do not exist, known vulnerabilities and malicious packages among the locked dependency versions
+  (from [OSV](https://osv.dev), opt-in, each with whether the code imports the package or only
+  another package brings it in), the dependencies' licences against an allow or deny list (opt-in,
+  without the network), and changed lines no test runs or checks (coverage reports,
+  mutation testing). Hotspots rank complex functions by how often git says their file changes; the
+  same history shows who owns each part, the knowledge at risk (hotspots only one author changed,
+  files of authors who left) and the files of different packages that change together, and
   `pflow trends` shows how the measures moved over the runs, for one code base or all of an
-  owner's projects. The
+  owner's projects, in the terminal or as a static dashboard page (`--html`). The
   limits and naming rules of each language come from its style guide and main linter
   ([docs/coding-standards.md](docs/coding-standards.md));
-- the checks are a catalogue of 32 patterns and practices, each explained, with a before/after example,
+- the checks are a catalogue of 37 patterns and practices, each explained, with a before/after example,
   and selectable: design patterns (Singleton, Observer, Strategy...), principles from *The Pragmatic
-  Programmer* (DRY, Orthogonality, the Law of Demeter, Dead Programs Tell No Lies...) and
-  anti-patterns (God Class, Flag Argument, Commented-Out Code...)
+  Programmer* (DRY, Orthogonality, the Law of Demeter, Dead Programs Tell No Lies...) and others
+  (Await Every Promise, Use the Safe API), and anti-patterns (God Class, Flag Argument,
+  Commented-Out Code, Suspicious Comparison, Dead Code...). Among them, about 40 rules for common
+  bugs and unsafe API calls in TypeScript, JavaScript and Python: floating promises, comparisons
+  with NaN, unreachable code, mutable default arguments, `yaml.load`, `shell=True`, disabled TLS
+  verification...
   ([docs/patterns-and-practices.md](docs/patterns-and-practices.md)). In the editor, you choose the
   entries before the analysis, and the result shows each file's proposed edits combined into one
   before/after diff, each with its explanation;
@@ -414,6 +427,21 @@ other languages use [tree-sitter](https://tree-sitter.github.io) grammars compil
   deep imports that bypass a facade, and file cycles. For the declared style of each layer
   (functional or object-oriented): mutated arguments, hidden global state, god classes, deep
   inheritance.
+- **Secrets and infrastructure as code,** with no tool to install: tokens of known formats (AWS,
+  GitHub, GitLab, Slack, Stripe, Google, Anthropic, OpenAI, npm, PEM private keys, signed JWTs,
+  connection strings with a password) and random values assigned to names such as `password` or
+  `apiKey`, shown masked (`ghp_********`) everywhere; Dockerfiles that run as root, use `:latest`,
+  `ADD` URLs, pipe `curl` into a shell or pass secrets in `ENV`/`ARG`; GitHub Actions that are not
+  pinned to a SHA, check out pull requests under `pull_request_target`, have `write-all` or no
+  permissions, or expand `${{ github.event.issue.title }}` and the like into scripts; Terraform with
+  public buckets, SSH/RDP open to the internet, or unencrypted storage. See
+  [Secrets and infrastructure as code](docs/code-model-checking.md#secrets-and-infrastructure-as-code).
+- **Taint analysis** (ProvenFlow's own, always on): request data and route parameters (and, with
+  `"taint": { "localSources": true }`, `input()` and the command line) followed through
+  assignments, concatenations, templates, f-strings and the functions of the same file to shell commands, `eval`, SQL, file paths, HTML responses, redirects,
+  `pickle`/`yaml.load`/`node-serialize` and outgoing requests, in TypeScript/JavaScript and Python;
+  sanitisers (`parseInt`, `int()`, `path.basename`, `shlex.quote`, escaping, parameterised queries)
+  and allow-list checks stop it. Each finding shows the steps from the source to the sink.
 - **Security, heap and memory safety,** from the analysers it drives when they are installed:
   [Semgrep](https://semgrep.dev) with bundled taint rules (injection, path traversal, SSRF, XSS,
   unsafe deserialisation, disabled TLS, secrets), [Infer](https://fbinfer.com) (null dereferences
@@ -533,7 +561,7 @@ guardrails used against it, and what ProvenFlow does about each point:
 - the baseline and new-code gating;
 - conventions inferred from the code (`pflow init`);
 - the MCP server and agent hooks;
-- outputs for GitLab and reviewdog.
+- outputs for GitLab and reviewdog, and Azure DevOps pull-request threads and status (`--azure`).
 
 [docs/quality-before-after.md](docs/quality-before-after.md) shows the effect on ProvenFlow's own
 code: duplicated lines 74 → 0, highest Cognitive Complexity 189 → 93.
@@ -603,6 +631,8 @@ packages/
 ├── extract/    @provenflow/extract   code base -> verified models (pflow extract)
 │   ├── src/typescript-*.ts             TypeScript checker front end (+ Angular templates)
 │   ├── src/python_facts.py             Python front end (ast), same facts as JSON
+│   ├── src/python_taint.py             taint analysis of Python (twin of typescript-taint.ts)
+│   ├── src/taint.ts                    taint flows as findings (taint-command-injection...)
 │   ├── src/treesitter/                 Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rust, Swift,
 │   │                                   Ruby, PHP, R: one front end, a profile per language
 │   ├── grammars/                       vendored tree-sitter grammars (R, Groovy, newer Scala/Java)
@@ -722,6 +752,9 @@ cd packages/vscode && npx @vscode/vsce package --no-dependencies   # provenflow-
 code --install-extension provenflow-vscode-0.2.1.vsix   # or Extensions view → ⋯ → Install from VSIX…
 ```
 
+Once published, it installs from the Visual Studio Marketplace or Open VSX: search for ProvenFlow
+in the Extensions view ([docs/vscode.md](docs/vscode.md#install)).
+
 ### 5. Or in a JetBrains IDE
 
 The JetBrains plugin does the same in IntelliJ IDEA, WebStorm, PyCharm and the other IntelliJ
@@ -731,6 +764,15 @@ Platform IDEs, 2026.2 or later ([docs/jetbrains.md](docs/jetbrains.md)):
 cd packages/jetbrains && ./gradlew buildPlugin   # build/distributions/provenflow-jetbrains-0.2.1.zip
 # Settings | Plugins | ⚙ → Install Plugin from Disk…
 ```
+
+Once published, it installs from **Settings | Plugins | Marketplace**
+([docs/jetbrains.md](docs/jetbrains.md#install)).
+
+Instead of building them, you can download them: each version tag attaches the npm package
+tarballs, the `.vsix`, the JetBrains zip and `SHA256SUMS.txt` to its
+[GitHub release](https://github.com/belkassaby/provenflow/releases), each with SLSA build
+provenance: `gh attestation verify <file> --repo belkassaby/provenflow`
+([Releases and their provenance](docs/code-model-checking.md#releases-and-their-provenance)).
 
 For development with live reload (Angular on :4200, API proxied to :3000):
 
@@ -744,7 +786,8 @@ browser.
 | Variable                 | Default                       | Meaning                                       |
 | ------------------------ | ----------------------------- | --------------------------------------------- |
 | `NUXMV_PATH`             | `nuXmv` (looked up on `PATH`) | nuXmv executable                              |
-| `PORT` / `HOST`          | `3000` / `127.0.0.1`          | Listening address (loopback by default)       |
+| `PORT` / `HOST`          | `3000` / `127.0.0.1`          | Listening address (loopback by default; another address needs sign-in or `PROVENFLOW_INSECURE_NO_AUTH=1`) |
+| `PROVENFLOW_OIDC_*`, `PROVENFLOW_SERVER_CONFIG` | none (single user) | OpenID Connect sign-in and roles for a team server ([docs/desktop.md](docs/desktop.md#hosting-the-editor-for-a-team)) |
 | `NUXMV_TIMEOUT_MS`       | `60000`                       | nuXmv is killed after this time               |
 | `NUXMV_MAX_OUTPUT_BYTES` | `5000000`                     | Output kept per run                           |
 | `STATIC_DIR`             | `packages/app/dist/app/browser` | Built UI served on `/`                      |
@@ -845,10 +888,10 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 | `pflow prob <d.pflow> --reach EXPR [--within K] [--steps EXPR] [--visits EXPR --until EXPR]` | probabilistic analysis |
 | `pflow prism <d.pflow> [-o m.pm]` | PRISM / Storm model and properties |
 | `pflow nurv <d.pflow> [-o dir]` | NuRV full-LTL monitors (`NURV_PATH`) |
-| `pflow extract <dir> [-o out] [--config f] [--fail-on error\|warning\|none] [--fix] [--checks ids \| --skip ids] [--llm p:model] [--llm-fixes N] [--osv] [--no-analyzers] [--no-confirm] [--history file \| --no-history] [--progress-json]` | verified models of a code base, findings of the installed analysers, proofs about the code, findings with fixes and verified code changes, regression tests from the counterexamples (exit 5 on findings); `--osv` adds the known vulnerabilities of the locked dependencies; each run is added to the code base's history; `--progress-json` writes each step as a `pflow-progress {json}` line on stderr, for IDEs |
-| `pflow review <dir> [--base ref] [--files] [--new-only] [--mutate N] [--coverage report] [--fix] [--fix-pr] [--github] [--check-run] [--fail-on …]` | the findings on the lines changed since `ref` (only those the change adds with `--new-only`); `--github` posts them as a pull-request review with verified suggestions; `--fix-pr` opens one pull request with every verified fix |
+| `pflow extract <dir> [-o out] [--config f] [--fail-on error\|warning\|none] [--fix] [--checks ids \| --skip ids] [--llm p:model] [--llm-fixes N] [--osv] [--no-analyzers] [--no-confirm] [--history file \| --no-history] [--progress-json]` | verified models of a code base, findings of the installed analysers, proofs about the code, findings with fixes and verified code changes, regression tests from the counterexamples (exit 5 on findings); `--osv` adds the known vulnerabilities and malware reports of the locked dependencies; each run is added to the code base's history; `--progress-json` writes each step as a `pflow-progress {json}` line on stderr, for IDEs |
+| `pflow review <dir> [--base ref] [--files] [--new-only] [--mutate N] [--coverage report] [--fix] [--fix-pr] [--github] [--check-run] [--azure] [--llm provider:model --summary] [--fail-on …]` | the findings on the lines changed since `ref` (only those the change adds with `--new-only`); `--github` posts them as a pull-request review with verified suggestions; `--azure` posts comment threads and a status to an Azure DevOps pull request ([Azure DevOps](docs/code-model-checking.md#azure-devops-pull-requests)); `--fix-pr` opens one pull request with every verified fix; `--summary` adds the LLM's summary of the change and an intent check against the description, labelled as the LLM's, never a finding and never gating |
 | `pflow fix-pr <dir> [--base ref] [--branch name] [--dry-run] [--llm p:model]` | every verified fix as one commit on a branch (the working tree is not touched), pushed, with a pull request opened or updated |
-| `pflow trends [<dir>...] [--projects] [--backfill N] [--last N] [--json] [-o file]` | how errors, warnings, duplication, complexity, false properties and coverage moved over the runs; `--projects` adds the owner's other projects, `--backfill` measures N older commits |
+| `pflow trends [<dir>...] [--projects] [--backfill N] [--last N] [--json] [-o file] [--html file [--report-url url]]` | how errors, warnings, duplication, complexity, false properties, coverage, single-author hotspots and coupled files across packages moved over the runs; `--projects` adds the owner's other projects, `--backfill` measures N older commits, `--html` writes a self-contained dashboard page (offline, light and dark; `examples/ci/pages-dashboard.yml` publishes it to GitHub Pages) |
 | `pflow bench <dir>... [--labels feedback.json]... [--fail-on-labels] [-o file] [--json]` | how often the counterexamples are real: every one is replayed on the code, and the share confirmed is counted per rule; `--labels` adds, per rule, the findings people answered as false positives that are still reported |
 | `pflow feedback <owner/repo> [-o provenflow-feedback.json] [--max N]` | the verdicts given in replies to review comments (false positive, fixed, declined), kept in a file that reviews read: answered false positives are not commented on again, and rules answered mostly so, for the current minor version, go to the summary |
 | `pflow baseline <dir> [--update]` | accept today's findings (`provenflow-baseline.json`): only new ones fail; `--update` only removes |
@@ -857,7 +900,7 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 | `pflow init <dir> [--instructions --llm p:model]` | `provenflow.config.json` proposed from the code and the languages' coding standards (and the checkable rules of AGENTS.md, CLAUDE.md…) |
 | `pflow catalogue [<dir>] [--json] [-o file] [--checks ids \| --skip ids]` | the patterns, principles and anti-patterns the checks verify, explained with examples, and which are selected (`checks` in provenflow.config.json) |
 | `pflow c4 [<dir>] [--scan dirs] [--owner names] [-o file] [--format dsl\|json\|plantuml\|mermaid\|markdown] [--view key] [--merge] [--check]` | the projects around the code base with the same owner as a C4 model (Structurizr DSL), how they depend on each other, and where code belongs; `--check` compares the code base's own `workspace.dsl` with its code (exit 5 on findings) |
-| `pflow serve [--port N]` | the editor (diagrams, code base report, C4) and its API on 127.0.0.1, a free port by default; the VS Code extension's editor tabs run it |
+| `pflow serve [--port N] [--host addr --server-config file] [--insecure-no-auth]` | the editor (diagrams, code base report, C4) and its API on 127.0.0.1, a free port by default; the VS Code extension's editor tabs run it. `--host 0.0.0.0` with OpenID Connect sign-in configured (`--server-config`, `PROVENFLOW_OIDC_*`) makes it a team server with roles (viewer, editor, admin): [docs/desktop.md](docs/desktop.md#hosting-the-editor-for-a-team). Another address without sign-in is refused unless `--insecure-no-auth` |
 | `pflow mcp` | MCP server for coding agents: `project_conventions`, `find_existing_code`, `review_changes`, `propose_fix` |
 | `pflow hook <post-edit\|stop>` | Claude Code hooks: the findings of the uncommitted changes go back to the agent |
 
@@ -884,6 +927,10 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 
 The response contains the raw `stdout`/`stderr` and the parsed `results` (property, verdict, trace),
 `errors` and `warnings`.
+
+`GET /api/session` says who is signed in (`{ auth: false }` on a single-user server). On a team server
+every route needs a session and a role, and requests that change something need the server's
+`Origin` and the session's `x-csrf-token` ([docs/desktop.md](docs/desktop.md#hosting-the-editor-for-a-team)).
 
 ## Tests
 

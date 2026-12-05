@@ -21,4 +21,6 @@ ProvenFlow runs on other people's code in CI. Reports about any of these are esp
 ## Supply chain
 
 The Action and the workflows pin every third-party action to a commit, and OpenSSF Scorecard runs
-on the repository (`.github/workflows/scorecard.yml`).
+on the repository (`.github/workflows/scorecard.yml`). Release files carry SLSA build provenance
+signed through Sigstore: check one with `gh attestation verify <file> --repo belkassaby/provenflow`
+([Releases and their provenance](docs/code-model-checking.md#releases-and-their-provenance)).

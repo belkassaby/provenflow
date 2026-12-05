@@ -24,6 +24,8 @@ export interface HistoryEntry {
     coverage?: number;
     /** Properties nuXmv (or the explicit checker) found false, of all checked. */
     properties: { checked: number; failed: number };
+    /** From the git history: hotspots one author changed, files mostly changed by authors who left, coupled files across parts. */
+    git?: { busFactorOneHotspots?: number; knowledgeLossFiles?: number; crossCoupling?: number };
 }
 
 export const DEFAULT_HISTORY = join('.provenflow', 'history.jsonl');
@@ -52,8 +54,15 @@ export function historyEntry(result: ExtractionResult, date = new Date().toISOSt
         duplication: { percent: m.duplication.percent, clones: m.duplication.clones },
         complexity: { mean: m.complexity.mean, p90: m.complexity.p90, overLimit: m.complexity.overLimit },
         ...(m.coverage ? { coverage: m.coverage.percent } : {}),
-        properties: { checked: result.verdicts.length, failed: result.verdicts.filter(v => v.verdict === 'false').length }
+        properties: { checked: result.verdicts.length, failed: result.verdicts.filter(v => v.verdict === 'false').length },
+        ...gitMeasures(m)
     };
+}
+
+/** The measures of the git history, when the run had one. */
+function gitMeasures(m: ExtractionResult['quality']['metrics']): Pick<HistoryEntry, 'git'> {
+    if (!m.ownership && !m.coupling) return {};
+    return { git: { busFactorOneHotspots: m.ownership?.busFactorOne.length, knowledgeLossFiles: m.ownership?.knowledgeLossFiles, crossCoupling: m.coupling?.crossBoundary } };
 }
 
 /**
@@ -120,13 +129,13 @@ export function sparkline(values: number[]): string {
     return values.map(v => BARS[hi === lo ? 0 : Math.round(((v - lo) / (hi - lo)) * (BARS.length - 1))]).join('');
 }
 
-interface Measure {
+export interface Measure {
     label: string;
     value: (e: HistoryEntry) => number | undefined;
     unit?: string;
 }
 
-const MEASURES: Measure[] = [
+export const MEASURES: Measure[] = [
     { label: 'errors', value: e => e.findings.error },
     { label: 'warnings', value: e => e.findings.warning },
     { label: 'duplicated code', value: e => e.duplication.percent, unit: '%' },
@@ -134,6 +143,9 @@ const MEASURES: Measure[] = [
     { label: 'functions over the complexity limit', value: e => e.complexity.overLimit },
     { label: 'properties false', value: e => e.properties.failed },
     { label: 'line coverage', value: e => e.coverage, unit: '%' },
+    { label: 'hotspots with one author', value: e => e.git?.busFactorOneHotspots },
+    { label: 'files mostly by authors who left', value: e => e.git?.knowledgeLossFiles },
+    { label: 'coupled files across parts', value: e => e.git?.crossCoupling },
     { label: 'code lines', value: e => e.codeLines }
 ];
 

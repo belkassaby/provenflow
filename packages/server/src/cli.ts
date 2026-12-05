@@ -52,12 +52,17 @@ Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rus
                                                  other, and where code belongs; --merge adds them to the
                                                  code base's own workspace.dsl
   pflow review <dir> [--base <git-ref>] [--files] [--new-only] [--mutate N] [--coverage report]...
-               [--fix] [--github] [--check-run] [--github-out file] [--state dir] [--fail-on ...]
+               [--fix] [--github] [--check-run] [--github-out file] [--azure] [--state dir] [--fail-on ...]
+               [--llm provider:model --summary]
                                                  the findings on the lines changed since --base; --new-only
                                                  drops those the base already had; --mutate mutation-tests
                                                  N changed lines; --github posts a pull-request review
                                                  (new findings only on later pushes), --check-run a check
-                                                 run; --github-out writes the review to a file (forks)
+                                                 run; --github-out writes the review to a file (forks);
+                                                 --azure posts threads and a status to an Azure DevOps
+                                                 pull request (Azure Pipelines, SYSTEM_ACCESSTOKEN);
+                                                 --summary adds the LLM's summary of the change (never a
+                                                 finding, never gates)
   pflow post-review <review.json>                posts a review written by --github-out (a trusted
                                                  workflow, after the fork's run)
   pflow baseline <dir> [-o file] [--update]      accept today's findings (provenflow-baseline.json): only
@@ -67,6 +72,10 @@ Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rus
                                                  complexity, findings fixed and introduced
   pflow mutate <dir> [--base <git-ref>] [--max N] [--test command]
                                                  mutation testing of the changed lines (one mutant per line)
+  pflow trends [<dir>...] [--projects] [--backfill N] [--last N] [--json] [-o file]
+               [--html file [--report-url url]]
+                                                 how the measures moved over the runs; --html writes a
+                                                 self-contained dashboard page (offline, light and dark)
   pflow bench <dir>... [--labels feedback.json]... [--fail-on-labels] [-o file] [--json]
                                                  how often counterexamples are real (replayed on the
                                                  code); with --labels, the findings people answered as
@@ -86,6 +95,9 @@ Editor:
   pflow serve [--port N]                         the editor (diagrams, code base report, C4) and its API on
                                                  http://127.0.0.1 (a free port by default), as the desktop
                                                  application and the VS Code extension run it
+              [--host 0.0.0.0 --server-config file] a team server: OpenID Connect sign-in and roles (viewer,
+                                                 editor, admin), from the file or PROVENFLOW_OIDC_*;
+                                                 another address without sign-in needs --insecure-no-auth
 
 Coding agents:
   pflow mcp                                      MCP server (stdio): project_conventions,

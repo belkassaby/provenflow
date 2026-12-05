@@ -5,7 +5,7 @@
  * project's own, and their names are not sent anywhere.
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { matchesAny } from '../scan.js';
 
 /** OSV's names of the ecosystems read here. */
@@ -18,6 +18,23 @@ export interface LockedPackage {
     /** The lockfile (relative to the analysed folder) and the line naming the package. */
     file: string;
     line: number;
+    /** The licence the lockfile records (package-lock.json v2+, composer.lock). */
+    license?: string;
+    /** Only a development dependency (package-lock.json). */
+    dev?: boolean;
+    /** Where it is installed, relative to the lockfile's folder (package-lock.json: node_modules/...). */
+    path?: string;
+}
+
+/**
+ * Where lockfiles are read from: the disk by default. The analysis of another version (a review's base)
+ * reads them as that version has them, and lists those it has that the disk no longer does.
+ */
+export interface LockfileSource {
+    /** The text of a file (relative to the analysed folder), or undefined when it cannot be read. */
+    read?: (file: string) => string | undefined;
+    /** Files to read besides those found on disk (deleted since that version). */
+    extra?: string[];
 }
 
 type Reader = (text: string, file: string) => LockedPackage[];
@@ -36,19 +53,24 @@ const SKIPPED_DIRS = new Set(['node_modules', '.git', '.provenflow', 'vendor', '
 const MAX_DEPTH = 4;
 
 /** Every locked package of the folder and its subfolders (not in `exclude`, nor in dependency folders). */
-export function lockedPackages(root: string, exclude: string[] = []): LockedPackage[] {
-    const found: LockedPackage[] = [];
+export function lockedPackages(root: string, exclude: string[] = [], source: LockfileSource = {}): LockedPackage[] {
+    const files: string[] = [];
     const visit = (dir: string, depth: number) => {
         for (const entry of entries(join(root, dir))) {
             const path = dir ? `${dir}/${entry.name}` : entry.name;
             if (matchesAny(path, exclude)) continue;
             if (entry.isDirectory() && depth < MAX_DEPTH && !SKIPPED_DIRS.has(entry.name)) visit(path, depth + 1);
-            const reader = entry.isFile() ? READERS.find(r => r.test(entry.name)) : undefined;
-            if (reader) found.push(...reader.read(readFileSync(join(root, path), 'utf8'), path));
+            if (entry.isFile() && readerOf(path)) files.push(path);
         }
     };
     visit('', 0);
-    return dedupe(found);
+    const extra = (source.extra ?? []).filter(f => readerOf(f) && !files.includes(f) && !matchesAny(f, exclude));
+    const read = source.read ?? ((file: string) => readFileSync(join(root, file), 'utf8'));
+    return dedupe([...files, ...extra].flatMap(file => readerOf(file)!.read(read(file) ?? '', file)));
+}
+
+function readerOf(file: string): (typeof READERS)[number] | undefined {
+    return READERS.find(r => r.test(basename(file)));
 }
 
 function entries(dir: string) {
@@ -75,6 +97,8 @@ interface NpmLockEntry {
     version?: string;
     resolved?: string;
     link?: boolean;
+    license?: string;
+    dev?: boolean;
 }
 
 const PUBLIC_NPM = /^https:\/\/registry\.(npmjs\.org|yarnpkg\.com)\//;
@@ -85,7 +109,8 @@ function npmLock(text: string, file: string): LockedPackage[] {
     return Object.entries(lock?.packages ?? {}).flatMap(([path, entry]) => {
         const at = path.lastIndexOf('node_modules/');
         if (at < 0 || entry.link || !entry.version || (entry.resolved && !PUBLIC_NPM.test(entry.resolved))) return [];
-        return [{ name: path.slice(at + 'node_modules/'.length), version: entry.version, ecosystem: 'npm' as const, file, line: lineOf(text, `"${path}"`) }];
+        const name = path.slice(at + 'node_modules/'.length);
+        return [{ name, version: entry.version, ecosystem: 'npm' as const, file, line: lineOf(text, `"${path}"`), license: entry.license, dev: entry.dev, path }];
     });
 }
 
@@ -119,9 +144,10 @@ function goMod(text: string, file: string): LockedPackage[] {
 
 /** composer.lock: `packages` and `packages-dev`. */
 function composerLock(text: string, file: string): LockedPackage[] {
-    const lock = parseJson<Record<string, Array<{ name?: string; version?: string }>>>(text);
-    return [...(lock?.['packages'] ?? []), ...(lock?.['packages-dev'] ?? [])].flatMap(p =>
-        p.name && p.version ? [{ name: p.name, version: p.version.replace(/^v/, ''), ecosystem: 'Packagist' as const, file, line: lineOf(text, `"name": "${p.name}"`) }] : []
+    const lock = parseJson<Record<string, Array<{ name?: string; version?: string; license?: string[] }>>>(text);
+    const all = [...(lock?.['packages'] ?? []).map(p => ({ ...p, dev: false })), ...(lock?.['packages-dev'] ?? []).map(p => ({ ...p, dev: true }))];
+    return all.flatMap(p =>
+        p.name && p.version ? [{ name: p.name, version: p.version.replace(/^v/, ''), ecosystem: 'Packagist' as const, file, line: lineOf(text, `"name": "${p.name}"`), license: p.license?.length ? p.license.join(' OR ') : undefined, dev: p.dev }] : []
     );
 }
 

@@ -34,7 +34,7 @@ npm run check:code   # self-check: pflow extract . --fail-on warning (needs a bu
 - Run a single package with `npm test -w @provenflow/extract`, and the CLI with `node packages/server/out/cli.js <command>`.
 - Tests that need external tools skip themselves when the tool is missing: nuXmv, Python packages, CBMC/ESBMC, Semgrep and Infer. A skipped count isn't a failure.
 - `packages/language/src/generated/` comes from Langium. Edit `state-diagram.langium`, then run `npm run langium:generate`. Never edit the generated files.
-- `extract`'s build copies `src/python_facts.py` into `out/`. Rebuild after changing it.
+- `extract`'s build copies `src/python_facts.py` and `src/python_taint.py` into `out/`. Rebuild after changing them.
 
 ## Quality gate
 

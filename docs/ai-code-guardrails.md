@@ -304,7 +304,7 @@ December 2026.
 | --- | --- | --- | --- | --- |
 | 1 | Foundation | Finding identity by rule, subject, file and enclosing symbol; SARIF `partialFingerprints` and rule metadata | `findingKey`, `report.ts` | done (`report-formats.ts`) |
 | 2 | Foundation | Baseline file that can only shrink (`pflow baseline`, `--update`); new-code gating against the base's findings (`--new-only`), with measures that may not rise | the incremental state, `review.ts` | done (`gate.ts`, `review-run.ts`) |
-| 3 | Foundation | Faster Action, SHA-pinned actions, `merge_group`, release provenance, SECURITY.md, Scorecard | `action.yml`, workflows | done, except signed releases with provenance: the Action caches its build instead of shipping a prebuilt bundle |
+| 3 | Foundation | Faster Action, SHA-pinned actions, `merge_group`, release provenance, SECURITY.md, Scorecard | `action.yml`, workflows | done (`release.yml`: npm tarballs, .vsix, JetBrains zip and checksums with SLSA build provenance through Sigstore, attached to the tag's release; the Action caches its build instead of shipping a prebuilt bundle) |
 | 4 | Quality | Clone detection: hashed token windows with names and numbers normalised (Type-1/2), 100 tokens over 10 lines | the front ends | done (`quality/duplication.ts`) |
 | 5 | Quality | "An existing helper already does this": token-bag overlap between functions (Type-3), naming the existing one and whether the layer rules allow importing it | layer rules | done (`similar-function`; `find_existing_code` for agents) |
 | 6 | Quality | Cognitive Complexity and nesting per function, in every front end; findings on functions a change makes worse | `paradigm.ts` limits | done |
@@ -317,18 +317,23 @@ December 2026.
 | 13 | Conventions | `pflow init`: config proposed with evidence | paradigm profile, pattern confidence | done |
 | 14 | Conventions | Naming consistency, from the config, the project or the style guide | identifier facts | done (notes) |
 | 15 | Conventions | Instruction files read from the base revision as candidate rules, kept only if they validate | LLM trust model | done (`pflow init --instructions`) |
-| 16 | Platforms | GitLab Code Quality, rdjson (reviewdog), Azure PR status; Checks API in batches of 50 | `report.ts`, `review.ts` | done, except the Azure DevOps status |
+| 16 | Platforms | GitLab Code Quality, rdjson (reviewdog), Azure PR status; Checks API in batches of 50 | `report.ts`, `review.ts` | done (`azure-devops.ts`, `pflow review --azure`: a pull-request status, threads on changed lines, a summary thread) |
 | 17 | Best practice | Hallucinated dependencies: imports neither declared nor installed | import facts | done for TypeScript/JavaScript, Python and Go; no registry lookup |
-| 18 | Agents | Stricter policy for agent-written lines (trailers, Git AI notes) | item 2 | done; Agent Trace records are not read yet |
+| 18 | Agents | Stricter policy for agent-written lines (trailers, Git AI notes, Agent Trace records) | item 2 | done (`gate.ts`, `agent-trace.ts`: records in `.agent-trace/` or `refs/notes/agent-trace`, mapped to lines through `git blame`) |
 | 19 | Feedback | Per-rule acceptance in the review summary | review markers | done |
 | 20 | Conventions | A catalogue of the patterns, principles (*The Pragmatic Programmer*) and anti-patterns checked, each explained in Fowler's pattern form with an example, selectable per project (`checks`) and in the editor; edits shown file by file, before/after | pattern recognition, quality rules, quick fixes | done (`catalogue/`, `quality/practices.ts`, [patterns-and-practices.md](patterns-and-practices.md)) |
 | 21 | Feedback | How often counterexamples are real, per rule, every counterexample replayed | `replay.ts` | done (`pflow bench`); no published numbers yet |
-| 22 | Best practice | Known vulnerabilities of the locked dependency versions (OSV), private names never sent | lockfiles | done (`advisories/`, `--osv`) |
-| 23 | Quality | Hotspots: complexity weighed by git churn | complexity measures | done (file-level churn) |
+| 22 | Best practice | Known vulnerabilities of the locked dependency versions (OSV), private names never sent; malicious packages (OSV `MAL-…`) as a rule of their own; reachability: imported (with calls of the affected functions an advisory lists, best effort), declared but not imported, or transitive (a level less severe, with the chain that brings it in); licences against a deny or allow list of SPDX ids, read without the network | lockfiles, import facts | done (`advisories/`, `--osv`, `malicious-dependency`, `advisories.licenses`) |
+| 23 | Quality | Hotspots: complexity weighed by git churn; ownership (main authors, bus-factor-1 hotspots, files of authors who left, `.mailmap`, names can be hidden) and change coupling (`change-coupling` across layers or packages with no import) from the same `git log` | complexity measures | done (file-level churn, `quality/ownership.ts`, `quality/coupling.ts`); shares count commits, not lines |
 | 24 | Architecture | The code base's C4 model compared with its code, in every analysis | the project map | done (`c4/drift.ts`, `pflow c4 --check`) |
-| 25 | Platforms | VS Code extension: findings on save, verified fixes as quick fixes | the CLI | done (`packages/vscode`), not published to the Marketplace |
+| 25 | Platforms | VS Code extension: findings on save, verified fixes as quick fixes | the CLI | done (`packages/vscode`; `release.yml` publishes it to the Visual Studio Marketplace and Open VSX, and the JetBrains plugin to JetBrains Marketplace, when their secrets are set) |
 | 26 | Platforms | Every verified fix of a run as one pull request | quick fixes, LLM fixes | done (`pflow fix-pr`, Action `fix-pr`) |
-| 27 | Feedback | Quality trends across runs and across an owner's projects | measures of each run | done (`pflow trends`, report.md) |
+| 27 | Feedback | Quality trends across runs and across an owner's projects, and a dashboard of them to publish | measures of each run | done (`pflow trends`, report.md, `pflow trends --html`: one static page with inline SVG charts, no script or network; `examples/ci/pages-dashboard.yml` for GitHub Pages) |
+| 28 | Review | An opt-in summary of the pull request by the LLM, grouped by area, with an intent check against its title, description and linked issues and the findings each change relates to; labelled as the LLM's, never a finding, never gating | the LLM providers and cache, the summary comment | done (`review-summary.ts`, `--summary`, Action `summary`) |
+| 29 | Platforms | The editor hosted for a team: OpenID Connect sign-in (PKCE), sessions with CSRF protection, roles (viewer, editor, admin) mapped from a group claim and checked on every API route | the server, `pflow serve` | done (`packages/server/src/auth/`, [desktop.md](desktop.md#hosting-the-editor-for-a-team)); one organisation per server, no multi-tenant hosted service |
+| 30 | Best practice | ProvenFlow's own security checks, part 1, with no external tool (until then security findings came only from Semgrep or CodeQL, when installed): hardcoded secrets (known token formats, random values assigned to secret names; masked in every output) and infrastructure as code (Dockerfiles, GitHub Actions workflows, Terraform) | the findings pipeline, the file listing | done (`security/`: `hardcoded-secret`, `iac-…`) |
+| 31 | Security | First-party taint analysis with no external tool: requests, route parameters, `input()` and argv to command, code and SQL injection, path traversal, XSS, open redirect, deserialisation and SSRF sinks; sanitisers and allow-list checks; the path from source to sink in the finding | the TypeScript and Python front ends | done (`typescript-taint.ts`, `python_taint.py`, `taint.ts`) for TypeScript/JavaScript and Python, within a file (function summaries); no flow across files |
+| 32 | Quality | Rule breadth: about 40 common, high-signal correctness and security-pattern rules for TypeScript/JavaScript and Python (floating promises with the type checker, NaN and self comparisons, unreachable code, duplicate keys and cases, fall-through, mutable defaults, bare except, unsafe YAML, pickle, shell=True, disabled TLS verification, ReDoS…), each owned by a catalogue entry, with mechanical fixes where they are safe | the front ends, the shared lexer, quick fixes | done (`quality/bugs*.ts`, `typescript-issues.ts`); still far below Sonar's or Qodana's thousands of rules, and none yet for the other tree-sitter languages |
 
 The per-language standards behind items 6 and 14 are in [coding-standards.md](coding-standards.md).
 
@@ -343,7 +348,9 @@ A sensible default for agent-written code, comparable to SonarQube's "Sonar way 
 
 - **An LLM verdict as the pass/fail signal.** LLM judges are random and sensitive to input order
   (CodeJudgeBench). The LLM stays where it is today: it proposes values, properties, fixes and
-  now rules, and a deterministic check decides.
+  now rules, and a deterministic check decides. The opt-in summary of a pull request (item 28)
+  is a summary, not a verdict: it is labelled as the LLM's, adds no finding and never changes the
+  result of the check.
 - **Readability scores and the Maintainability Index as gates.** They correlate weakly with
   developers' judgements, or have no sound basis (section 3.3). Complexity and naming findings
   are reported on the specific function and identifier instead.

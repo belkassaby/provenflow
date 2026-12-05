@@ -15,7 +15,9 @@
           @if (codeReport.report(); as r) {
             <button type="button" role="menuitem" (click)="showCodeReport()" [title]="'Findings and models of ' + r.root">Code base report ({{ r.root }})…</button>
           }
-          <button type="button" role="menuitem" (click)="importCodeBase()" title="Extract and verify the state machines, resource lifecycles, design patterns and layers of a TypeScript/Angular/Python project">Import code base…</button>
+          @if (session.canRun()) {
+            <button type="button" role="menuitem" (click)="importCodeBase()" title="Extract and verify the state machines, resource lifecycles, design patterns and layers of a TypeScript/Angular/Python project">Import code base…</button>
+          }
           <button type="button" role="menuitem" (click)="openC4()" title="View, edit and export a C4 model (Structurizr DSL); map the projects around a code base and where code belongs">C4 architecture…</button>
           <button type="button" role="menuitem" (click)="save()">Save .pflow <kbd>⌘S</kbd></button>
           <hr />
@@ -57,7 +59,9 @@
       @if (openMenu() === 'nuxmv') {
         <div class="menu-list" role="menu">
           <button type="button" role="menuitem" (click)="tab.set('model')">Show generated model</button>
-          <button type="button" role="menuitem" (click)="check()" [disabled]="store.errorCount() > 0">Check properties</button>
+          @if (session.canRun()) {
+            <button type="button" role="menuitem" (click)="check()" [disabled]="store.errorCount() > 0">Check properties</button>
+          }
           <button type="button" role="menuitem" (click)="simulate()">Simulate the diagram</button>
           <button type="button" role="menuitem" (click)="tab.set('console')">Show nuXmv output</button>
           <hr />
@@ -91,7 +95,16 @@
     [title]="api.status().error ?? api.status().version ?? ''">
     @if (!api.status().checked) { checking nuXmv… } @else if (api.status().available) { {{ api.status().version ?? 'nuXmv' }} } @else { nuXmv unavailable }
   </span>
-  <button type="button" class="primary" (click)="check()" [disabled]="store.errorCount() > 0 || store.verification()?.running">▶ Check</button>
+  @if (session.canRun()) {
+    <button type="button" class="primary" (click)="check()" [disabled]="store.errorCount() > 0 || store.verification()?.running">▶ Check</button>
+  }
+  @if (session.info().auth) {
+    <span class="session" [title]="(session.info().user?.email ?? '') + ' (' + session.info().role + ')'">{{ session.who() }} · {{ session.info().role }}</span>
+    <button type="button" (click)="session.signOut()">Sign out</button>
+  }
+  @if (session.error(); as e) {
+    <span class="flash" role="alert" [title]="e">{{ e }}</span>
+  }
   <button type="button" class="theme-toggle" role="switch" [attr.aria-checked]="theme.dark()" (click)="theme.toggle()"
     [title]="theme.dark() ? 'Dark theme: switch to light' : 'Light theme: switch to dark'" aria-label="Dark theme">
     <span class="theme-track" aria-hidden="true"><span class="theme-thumb">{{ theme.dark() ? '☾' : '☀' }}</span></span>
