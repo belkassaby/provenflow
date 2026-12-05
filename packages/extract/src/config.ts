@@ -218,12 +218,22 @@ export interface HotspotsConfig {
     coupling?: boolean | CouplingConfig;
 }
 
-/** ProvenFlow's own security checks, which need no external tool (both on by default). */
+/** ProvenFlow's own security checks, which need no external tool (all on by default). */
 export interface SecurityConfig {
     /** Hardcoded secrets (known token formats, random values assigned to secret names) in source and configuration files. */
     secrets?: boolean;
     /** Infrastructure as code: Dockerfiles, GitHub Actions workflows and composite actions, Terraform. */
     iac?: boolean;
+    /** Taint analysis of TypeScript/JavaScript and Python: untrusted input reaching a dangerous sink in the same file (default true). */
+    taint?: boolean | TaintConfig;
+}
+
+export interface TaintConfig {
+    /**
+     * Also follow the command line and `input()` (default false): whoever runs the program controls
+     * them, so they matter for programs run on behalf of others (a CLI behind a web service, a setuid tool).
+     */
+    localSources?: boolean;
 }
 
 export interface ProvenflowConfig {
@@ -268,7 +278,7 @@ export interface ProvenflowConfig {
     checks?: ChecksConfig;
     /** Standards per language (typescript, python, java, kotlin, groovy, scala, c, cpp, c_sharp, go, rust, swift, ruby, php, r). */
     languages?: Partial<Record<Language, LanguageConfig>>;
-    /** ProvenFlow's own security checks: `secrets` and `iac` (both on by default; `false` turns one off). */
+    /** ProvenFlow's own security checks: `secrets`, `iac` and `taint` (all on by default; `false` turns one off). */
     security?: SecurityConfig;
 }
 

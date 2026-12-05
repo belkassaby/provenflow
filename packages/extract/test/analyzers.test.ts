@@ -104,7 +104,9 @@ describe.skipIf(!findTool('semgrep'))('Semgrep security and dataflow rules (need
     it('finds command injection, XSS and unsafe YAML, and verifies the autofixes', async () => {
         const r = await extractProject(SECURITY, { config: { analyzers: { infer: false, bmc: false } }, quickFixes: 50 });
         const rules = r.findings.map(f => f.rule);
-        expect(rules).toEqual(expect.arrayContaining(['semgrep:js-command-injection', 'semgrep:js-xss-inner-html', 'semgrep:py-unsafe-yaml-load', 'semgrep:py-requests-no-verify']));
+        // The command injection is reported once, by ProvenFlow's own taint analysis, which shows the whole path.
+        expect(rules).toEqual(expect.arrayContaining(['taint-command-injection', 'semgrep:js-xss-inner-html', 'semgrep:py-unsafe-yaml-load', 'semgrep:py-requests-no-verify']));
+        expect(rules).not.toContain('semgrep:js-command-injection');
         const yaml = r.findings.find(f => f.rule === 'semgrep:py-unsafe-yaml-load')!;
         expect(yaml.suggestedPatch?.verified).toBe(true);
         expect(yaml.suggestedPatch?.checks?.find(c => c.name === 'Python compile')?.ok).toBe(true);

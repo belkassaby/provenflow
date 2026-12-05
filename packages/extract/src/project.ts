@@ -32,10 +32,12 @@ import { analysePatterns, checkExpectations, declaredInCode, gradePatternFinding
 import { extractPython } from './python-frontend.js';
 import { analyseQuality, readChurn, type Churn, type QualityMetrics, type QualityResult } from './quality/index.js';
 import { selectFindings, selectionNotes, selectPatterns } from './catalogue/index.js';
-import { listProjectFiles, listSourceFiles, matchesAny, sourceFilter } from './scan.js';
+import { isTestFile, listProjectFiles, listSourceFiles, matchesAny, SCRIPT_EXTENSIONS, sourceFilter } from './scan.js';
 import { securityFindings, securityScanned } from './security/index.js';
+import { taintEnabled, taintFindings, withoutTaintDuplicates } from './taint.js';
 import { extractTreeSitter, TREE_SITTER_EXTENSIONS } from './treesitter/frontend.js';
 import { extractTypeScript } from './typescript-frontend.js';
+import { scriptTaintFlows } from './typescript-taint.js';
 import { verifyModels, type Checker, type SpecVerdict } from './verify.js';
 
 import { fixWithoutLlm as fixFromAnalysis, type ChangeEvent as SingleChangeEvent, type SingleChange as SingleChangeResult } from './single-change.js';
@@ -141,6 +143,7 @@ export async function extractProject(folder: string, options: ExtractOptions = {
     const drift = driftPhase(run);
     const analysed = withAdvisories(await analyzersPhase(run, facts), await advisoriesPhase(run, facts));
     const tools = { ...analysed, notes: [...analysed.notes, ...drift.notes] };
+    const taint = taintPhase(run, facts);
 
     let findings = dedupe([
         ...machines.findings,
@@ -152,7 +155,8 @@ export async function extractProject(folder: string, options: ExtractOptions = {
         ...quality.findings,
         ...securityPhase(run),
         ...verification.findings,
-        ...tools.findings,
+        ...taint,
+        ...withoutTaintDuplicates(tools.findings, taint),
         ...drift.findings
     ]);
     findings = selectFindings(applyIgnores(gradePatternFindings(findings, instances), config), config).sort(bySeverity);
@@ -220,6 +224,13 @@ function analyses(run: Run, facts: Facts) {
         paradigm: analyseParadigm(facts, config),
         quality: analyseQuality(facts, config, run.readFile, { coverageReports: run.options.coverage, churn: churnOf(run) })
     };
+}
+
+/** ProvenFlow's own taint analysis: the flows the front ends found, and those of the JavaScript files (which no front end reads). */
+function taintPhase(run: Run, facts: Facts): Finding[] {
+    if (!taintEnabled(run.config)) return [];
+    const scripts = listSourceFiles(run.root, run.config.include, run.config.exclude, SCRIPT_EXTENSIONS).filter(f => !isTestFile(f));
+    return taintFindings([...facts.taintFlows, ...scriptTaintFlows(run.root, scripts, run.readFile)], run.config);
 }
 
 /** The commits per file, for the hotspots; not for a check of a proposed change or another version (overrides). */

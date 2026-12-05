@@ -266,6 +266,33 @@ export interface DeclaredMachineFact {
     transitions?: Array<{ source: string; target: string; event?: string; line?: number }>;
 }
 
+/** What untrusted data can do at a sink (taint analysis, see taint.ts). */
+export type TaintKind = 'command-injection' | 'code-injection' | 'sql-injection' | 'path-traversal' | 'xss' | 'open-redirect' | 'deserialization' | 'ssrf';
+
+/** One step of untrusted data on its way from the source to the sink. */
+export interface TaintStepFact {
+    loc: Location;
+    /** The source line. */
+    text: string;
+    /** What holds the data after the step: the source, a variable, a parameter, the sink. */
+    value: string;
+}
+
+/** Untrusted data (a request, the command line) reaching a sink of the same file without a sanitiser. */
+export interface TaintFlowFact {
+    kind: TaintKind;
+    /** The source, e.g. `req.query` or `request.args`. */
+    source: string;
+    /** The sink, e.g. `child_process.exec` or `cursor.execute`. */
+    sink: string;
+    /** The function holding the sink (`<module>` at the top level). */
+    function: string;
+    /** The sink. */
+    loc: Location;
+    /** From the source to the sink. */
+    steps: TaintStepFact[];
+}
+
 export interface Facts {
     root: string;
     files: string[];
@@ -280,6 +307,8 @@ export interface Facts {
     instantiations: InstantiationFact[];
     functions: FunctionFact[];
     declaredMachines: DeclaredMachineFact[];
+    /** Untrusted data reaching sinks (first-party taint analysis). */
+    taintFlows: TaintFlowFact[];
     /** Problems of the front ends themselves (parse errors, missing python3). */
     notes: string[];
 }
@@ -299,6 +328,7 @@ export function emptyFacts(root: string): Facts {
         instantiations: [],
         functions: [],
         declaredMachines: [],
+        taintFlows: [],
         notes: []
     };
 }
@@ -319,6 +349,7 @@ export function mergeFacts(a: Facts, b: Facts): Facts {
         instantiations: [...a.instantiations, ...b.instantiations],
         functions: [...a.functions, ...b.functions],
         declaredMachines: [...a.declaredMachines, ...b.declaredMachines],
+        taintFlows: [...a.taintFlows, ...b.taintFlows],
         notes: [...a.notes, ...b.notes]
     };
 }

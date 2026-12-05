@@ -31,7 +31,8 @@ export function precisionOf(findings: Finding[]): PrecisionRow[] {
     for (const f of findings) {
         const row = rows.get(f.rule) ?? { rule: f.rule, findings: 0, counterexamples: 0, checked: 0, confirmed: 0, refuted: 0, unknown: 0 };
         row.findings++;
-        if (f.counterexample?.length) row.counterexamples++;
+        // A taint finding's steps are a data flow, not a run of a model: nothing to replay.
+        if (f.counterexample?.length && !f.rule.startsWith('taint-')) row.counterexamples++;
         if (f.confirmation) {
             row.checked++;
             row[f.confirmation.status]++;

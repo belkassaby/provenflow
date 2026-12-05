@@ -17,7 +17,7 @@ export function extractPython(root: string, files: string[], overrides?: Map<str
         facts.notes.push(`Python front end missing (${SCRIPT}); ${files.length} Python file(s) skipped.`);
         return facts;
     }
-    const result = spawnSync(pythonExecutable(), [SCRIPT, root], { input: JSON.stringify({ files, overrides: Object.fromEntries(overrides ?? []) }), encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    const result = spawnSync(pythonExecutable(), ['-B', SCRIPT, root], { input: JSON.stringify({ files, overrides: Object.fromEntries(overrides ?? []) }), encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
     if (result.error || result.status !== 0) {
         const reason = result.error ? result.error.message : result.stderr.trim().split('\n').slice(-1)[0];
         facts.notes.push(`Python front end failed (${pythonExecutable()}: ${reason}); ${files.length} Python file(s) skipped. Set PYTHON to a Python 3.10+ interpreter.`);

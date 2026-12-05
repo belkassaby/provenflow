@@ -51,7 +51,7 @@ files to the editor's own actions. In a browser it does nothing.
 - the compiled main process;
 - the built editor;
 - `@provenflow/language`, `extract` and `server`, each packed as npm would publish it (with their
-  grammars, Semgrep rules and `python_facts.py`) and installed with their production dependencies.
+  grammars, Semgrep rules, `python_facts.py` and `python_taint.py`) and installed with their production dependencies.
 
 electron-builder then packages that folder without an asar archive, because the analysers run
 Python on the extract package's files. There are no native modules, so every platform builds from

@@ -17,6 +17,9 @@ AI-generated code base, or a pull request:
   Scala, C, C++, C#, Go, Rust, Swift, Ruby, PHP and R, and checks them with nuXmv;
 - it looks for hardcoded secrets (masked in every output) and insecure infrastructure as code
   (Dockerfiles, GitHub Actions workflows, Terraform) itself, with no tool to install;
+- it follows untrusted input (requests, route parameters; the command line on request) to injection, path
+  traversal, XSS, open-redirect, deserialisation and SSRF sinks in TypeScript/JavaScript and Python,
+  with its own taint analysis (no external tool);
 - it runs the analysers that are installed alongside: Semgrep (security and dataflow), Infer (heap),
   ESBMC/CBMC and Kani (memory safety, proved per function);
 - each finding comes with the code path that shows it (confirmed by replaying it on the real code
@@ -429,6 +432,12 @@ other languages use [tree-sitter](https://tree-sitter.github.io) grammars compil
   permissions, or expand `${{ github.event.issue.title }}` and the like into scripts; Terraform with
   public buckets, SSH/RDP open to the internet, or unencrypted storage. See
   [Secrets and infrastructure as code](docs/code-model-checking.md#secrets-and-infrastructure-as-code).
+- **Taint analysis** (ProvenFlow's own, always on): request data and route parameters (and, with
+  `"taint": { "localSources": true }`, `input()` and the command line) followed through
+  assignments, concatenations, templates, f-strings and the functions of the same file to shell commands, `eval`, SQL, file paths, HTML responses, redirects,
+  `pickle`/`yaml.load`/`node-serialize` and outgoing requests, in TypeScript/JavaScript and Python;
+  sanitisers (`parseInt`, `int()`, `path.basename`, `shlex.quote`, escaping, parameterised queries)
+  and allow-list checks stop it. Each finding shows the steps from the source to the sink.
 - **Security, heap and memory safety,** from the analysers it drives when they are installed:
   [Semgrep](https://semgrep.dev) with bundled taint rules (injection, path traversal, SSRF, XSS,
   unsafe deserialisation, disabled TLS, secrets), [Infer](https://fbinfer.com) (null dereferences
@@ -618,6 +627,8 @@ packages/
 ├── extract/    @provenflow/extract   code base -> verified models (pflow extract)
 │   ├── src/typescript-*.ts             TypeScript checker front end (+ Angular templates)
 │   ├── src/python_facts.py             Python front end (ast), same facts as JSON
+│   ├── src/python_taint.py             taint analysis of Python (twin of typescript-taint.ts)
+│   ├── src/taint.ts                    taint flows as findings (taint-command-injection...)
 │   ├── src/treesitter/                 Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rust, Swift,
 │   │                                   Ruby, PHP, R: one front end, a profile per language
 │   ├── grammars/                       vendored tree-sitter grammars (R, Groovy, newer Scala/Java)

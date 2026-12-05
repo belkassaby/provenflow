@@ -350,11 +350,81 @@ When the config declares a layer's style, these rules apply:
   - `long-function` (note);
   - `many-parameters` (note).
 
+### Taint analysis
+
+ProvenFlow follows untrusted input to the places where it does harm with its own taint analysis of
+TypeScript/JavaScript and Python. It needs no external tool and runs in every `pflow extract`, so
+also on each save in the IDE plug-ins: one pass over each file, with no type checker. JavaScript
+files (`.js`, `.jsx`, `.mjs`, `.cjs`, but not `*.min.js` or files over 1 MB) are read for this
+analysis only.
+
+The command line (`process.argv`, `sys.argv`) and `input()` are left out by default: whoever runs
+the program controls them, so a script that deletes the folder named by its argument is not a
+vulnerability (CodeQL leaves them out of its default threat model too). For a program that runs on
+behalf of others, such as a command-line tool called by a web service, turn them on with
+`"security": { "taint": { "localSources": true } }`.
+
+| | TypeScript/JavaScript | Python |
+| --- | --- | --- |
+| **sources** | `req.query`, `req.body`, `req.params`, `req.headers`, `req.cookies` (also `request.`), `req.get()`/`req.header()`/`req.param()`, NestJS `@Query()`/`@Param()`/`@Body()`/`@Headers()` parameters | Flask/Django/FastAPI `request.args`, `.form`, `.json`, `.values`, `.data`, `.files`, `.cookies`, `.headers`, `.GET`, `.POST`, `.body`, `.query_params`, `.path_params`, `request.get_json()`; `<name>` and `{name}` route parameters (not `<int:...>` or ones annotated `int`), FastAPI `str` query parameters |
+| `taint-command-injection` | `child_process.exec`/`execSync`; `spawn`/`execFile` with `{ shell: true }`; `shelljs.exec` | `os.system`, `os.popen`, `subprocess.*` with `shell=True`, `subprocess.getoutput` |
+| `taint-code-injection` | `eval`, `new Function`, `vm.runIn*`/`new vm.Script`, `setTimeout(string)` | `eval`, `exec`, `compile` |
+| `taint-sql-injection` | `query`, `execute`, `raw`, `exec`, `unsafe`, `$queryRawUnsafe`... on a database object, or with a query built from SQL text | `execute`, `executemany`, `executescript`, `raw` on a cursor, connection or session, or with SQL text; `sqlalchemy.text` |
+| `taint-path-traversal` | `fs` reads, writes, deletes and listings (also `fs/promises`); `res.sendFile`/`res.download` without a `root` | `open`, `send_file`, `os.remove`/`unlink`/`listdir`, `shutil.*`, `FileResponse`, `Path(x).read_text()` and the like |
+| `taint-xss` | `res.send`/`res.write`/`res.end` of a string, `innerHTML`/`outerHTML`, `document.write`, `insertAdjacentHTML` | `Markup`, `render_template_string`, `mark_safe`, `HTMLResponse`, `HttpResponse`, `make_response`; a string returned by a Flask view |
+| `taint-open-redirect` | `res.redirect`, `res.location` | `redirect`, `HttpResponseRedirect`, `RedirectResponse` |
+| `taint-deserialization` | `node-serialize`'s `unserialize`, `v8.deserialize` | `pickle`/`dill`/`marshal`/`jsonpickle` loads, `yaml.load` without a safe loader, `yaml.unsafe_load` |
+| `taint-ssrf` | `fetch`, `axios`, `got`, `request`, `superagent`, `needle`, `undici`, `http(s).get`/`request` | `requests.*`, `httpx.*`, `urllib.request.urlopen` |
+| **sanitisers** | `parseInt`, `parseFloat`, `Number`, `Boolean`, `Math.*`; `encodeURIComponent` (not for commands or SQL); `path.basename` (paths); `escape`, `escapeHtml`, `sanitizeHtml`... (HTML and SQL); `shell-quote` (commands) | `int`, `float`, `bool`, `uuid.UUID`; `shlex.quote` (commands); `html.escape`, `markupsafe.escape`, `bleach.clean` (HTML); `os.path.basename`, `secure_filename` (paths); `urllib.parse.quote` (HTML, URLs) |
+
+The data is carried by assignments, `+`, template literals, f-strings, `%` and `.format`,
+destructuring, members of objects and arrays, string methods (`trim`, `split`, `strip`...),
+`path.join`/`os.path.join` and the functions of the same file: each function gets a summary (which
+parameters reach which sinks, which ones its result carries), applied where it is called, so a
+request field passed to a helper that runs it in a shell is found in the helper, with the call in
+the path. Branches are followed separately and joined.
+
+Some data cannot do harm and is not reported:
+- **an allow-list check:** after `if (!ALLOWED.includes(mode)) return ...`, `if mode not in MODES:
+  abort(400)`, `x === 'a' || x === 'b'`, `/^\w+$/.test(x)`, `re.fullmatch(...)` or a check such as
+  `x.isalnum()`, the value is trusted (inside the `if` when the check is positive);
+- **a parameterised query:** `db.query('... WHERE id = $1', [id])` and `cursor.execute('... = ?',
+  (id,))` keep the query constant;
+- **a fixed origin:** a URL or redirect built after a literal scheme and host (`https://api/items/` +
+  id) or a fixed path (`/users/` + id, not `/` + x) cannot point elsewhere, so it is no SSRF or open
+  redirect.
+
+Each finding is an error at the sink. Its message names the source and the sink, and its steps
+(the counterexample table in report.md, the path in the review comment, SARIF related locations)
+go from the source through each variable, call and return to the sink:
+
+```
+src/server.ts:17: error [taint-command-injection] Untrusted data from `req.query` (line 29) reaches
+`child_process.exec` without a sanitiser (command injection). An attacker can run any command on the server.
+
+| step | state                 | code                                                 |
+| 0    | req.query.args → args | const args = req.query.args as string; (src/server.ts:29) |
+| 1    | runTool()             | runTool(args); (src/server.ts:30)                    |
+| 2    | args                  | function runTool(args: string) { (src/server.ts:16)  |
+| 3    | child_process.exec    | exec(`tool ${args}`); (src/server.ts:17)             |
+```
+
+When Semgrep or CodeQL report the same kind of problem on the same line (`semgrep:js-command-injection`,
+`codeql:py/sql-injection`...), their finding is left out: the taint finding carries the whole path.
+Their findings on other lines, and of other kinds, stay.
+
+`"security": { "taint": false }` turns the analysis off. Limits: data does not flow across files (a
+handler in one module calling a helper in another is not followed), nor through fields set in one
+method and read in another, through the callbacks of other libraries, or around a loop more than
+once; only the frameworks and libraries above are modelled, and a sanitiser is recognised by its
+name. Test files are not analysed. Findings that are not real go in `ignore` with a `reason`.
+
 ### Security, heap and memory safety: the analysers ProvenFlow drives
 
-ProvenFlow does not re-implement dataflow, heap or bounded model checking of code (its own
-checks of [secrets and infrastructure as code](#secrets-and-infrastructure-as-code) need no
-tool). It runs the established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
+ProvenFlow does not re-implement heap or bounded model checking of code. Its own security checks
+need no tool: a [taint analysis](#taint-analysis) within each file, and
+[secrets and infrastructure as code](#secrets-and-infrastructure-as-code). For more it
+runs the established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
 `ESBMC_PATH`, `CBMC_PATH`, `CODEQL_PATH`), and their findings go into the same report, review,
 fix and CI loop. Without them, a note says what installing each would add.
 
@@ -1014,7 +1084,7 @@ cycles and paradigm profiles.
   "agents": { "failOn": "warning", "requireTests": true },
   "review": { "feedback": "provenflow-feedback.json", "minPrecision": 0.5, "minAnswers": 5, "rules": { "long-function": "inline" } },
   "checks": { "skip": ["flag-argument"] },
-  "security": { "secrets": true, "iac": true }
+  "security": { "secrets": true, "iac": true, "taint": true }
 }
 ```
 
@@ -1051,9 +1121,10 @@ cycles and paradigm profiles.
   summary of the change to the review (see [Summary of the change](#summary-of-the-change-written-by-an-llm)).
 - `checks` selects the entries of the [patterns and practices catalogue](#patterns-and-practices-the-catalogue)
   to check: `select` replaces the default selection, `skip` removes entries from it.
-- `security` turns ProvenFlow's own security checks on or off: `secrets` (hardcoded secrets) and
-  `iac` (Dockerfiles, GitHub Actions, Terraform); both are on by default. See
-  [Secrets and infrastructure as code](#secrets-and-infrastructure-as-code).
+- `security` turns ProvenFlow's own security checks on or off: `secrets` (hardcoded secrets),
+  `iac` (Dockerfiles, GitHub Actions, Terraform) and `taint` (the [taint analysis](#taint-analysis));
+  all are on by default; `"taint": { "localSources": true }` also follows the command line and
+  `input()`. See [Secrets and infrastructure as code](#secrets-and-infrastructure-as-code).
 
 ## Code changes: quick fixes, review, apply
 

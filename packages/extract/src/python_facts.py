@@ -10,6 +10,8 @@ import os
 import re
 import sys
 
+from python_taint import taint_flows
+
 STATEISH = re.compile(r"(state|status|phase|stage|mode|step)$", re.I)
 ENUM_BASES = {"Enum", "StrEnum", "IntEnum", "Flag", "IntFlag"}
 MUTATORS = {"append", "extend", "insert", "pop", "remove", "clear", "sort", "reverse", "add", "discard", "update", "setdefault", "popitem"}
@@ -155,7 +157,7 @@ class Project:
         self.trees = {}
         self.enums = {}  # enum class name -> [members]
         self.literal_aliases = {}  # alias name -> [values]
-        self.facts = {k: [] for k in ["files", "modules", "stateVariables", "writes", "reads", "switches", "resources", "classes", "interfaces", "instantiations", "functions", "declaredMachines", "notes"]}
+        self.facts = {k: [] for k in ["files", "modules", "stateVariables", "writes", "reads", "switches", "resources", "classes", "interfaces", "instantiations", "functions", "declaredMachines", "taintFlows", "notes"]}
         self.state_vars = {}  # (class, attr) -> var dict
         self.attr_owner = {}  # attr -> set of classes with a state var of that name
         self.module_files = set(files)
@@ -293,12 +295,22 @@ class Project:
         }
         self.attr_owner.setdefault(attr, set()).add((f, cls.name, attr))
 
+    def find_taint_flows(self):
+        for f, (tree, text) in self.trees.items():
+            if is_test(f):
+                continue
+            try:
+                self.facts["taintFlows"].extend(taint_flows(tree, f, text.splitlines()))
+            except RecursionError:
+                self.facts["notes"].append(f"{f}: taint analysis skipped (expressions nested too deeply)")
+
     # ------------------------------------------------------------ pass 2
     def run(self):
         self.parse()
         self.find_state_vars()
         for f, (tree, text) in self.trees.items():
             FileVisitor(self, f, tree, text).run()
+        self.find_taint_flows()
         for var in self.state_vars.values():
             if var["inferred"]:
                 extra = {t for w in self.facts["writes"] if w["variable"] == var["id"] for t in (w["targets"] or [])}

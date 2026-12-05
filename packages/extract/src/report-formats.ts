@@ -40,8 +40,14 @@ const RULE_DOCS: Record<string, string> = {
     'hardcoded-secret': '#secrets-and-infrastructure-as-code'
 };
 
+/** Families of rules documented in a section of their own. */
+const RULE_PREFIX_DOCS: Array<[string, string]> = [
+    ['iac-', '#secrets-and-infrastructure-as-code'],
+    ['taint-', '#taint-analysis']
+];
+
 function docsOf(f: Finding): string {
-    const anchor = f.rule.startsWith('iac-') ? '#secrets-and-infrastructure-as-code' : RULE_DOCS[f.rule];
+    const anchor = RULE_PREFIX_DOCS.find(([prefix]) => f.rule.startsWith(prefix))?.[1] ?? RULE_DOCS[f.rule];
     return `${DOCS}${anchor ?? CATEGORY_DOCS[f.category]}`;
 }
 
