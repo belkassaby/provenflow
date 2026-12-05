@@ -28,10 +28,11 @@ function project(): string {
     return root;
 }
 
-/** A stand-in for osv.dev: lodash and requests are vulnerable. */
-function osv(sent: unknown[]): typeof fetch {
-    const vulns: Record<string, string[]> = { 'npm|lodash': ['GHSA-35jh-r3h4-6jhm'], 'PyPI|requests': ['GHSA-x84v-xcm2-53pg', 'PYSEC-2018-28'] };
+/** A stand-in for osv.dev: lodash and requests are vulnerable (and whatever `more` adds). */
+function osv(sent: unknown[], more: { vulns?: Record<string, string[]>; advisories?: Record<string, unknown> } = {}): typeof fetch {
+    const vulns: Record<string, string[]> = { 'npm|lodash': ['GHSA-35jh-r3h4-6jhm'], 'PyPI|requests': ['GHSA-x84v-xcm2-53pg', 'PYSEC-2018-28'], ...more.vulns };
     const advisories: Record<string, unknown> = {
+        ...more.advisories,
         'GHSA-35jh-r3h4-6jhm': { id: 'GHSA-35jh-r3h4-6jhm', summary: 'Command Injection in lodash', aliases: ['CVE-2021-23337'], database_specific: { severity: 'HIGH' }, affected: [{ package: { name: 'lodash', ecosystem: 'npm' }, ranges: [{ events: [{ introduced: '0' }, { fixed: '4.17.21' }] }] }] },
         'GHSA-x84v-xcm2-53pg': { id: 'GHSA-x84v-xcm2-53pg', summary: 'Insufficiently Protected Credentials in Requests', database_specific: { severity: 'MODERATE' }, affected: [{ package: { name: 'requests', ecosystem: 'PyPI' }, ranges: [{ events: [{ introduced: '0' }, { fixed: '2.20.0' }] }] }] },
         'PYSEC-2018-28': { id: 'PYSEC-2018-28', affected: [] }
@@ -67,6 +68,26 @@ describe('known vulnerabilities of the dependencies (OSV)', () => {
         expect(r.findings.find(f => f.subject === 'requests@2.19.0')).toMatchObject({ severity: 'warning' });
         expect(r.findings).toHaveLength(2);
         expect(r.notes[0]).toMatch(/4 locked package version\(s\) checked, 1 private one\(s\) not sent; 2 with known vulnerabilities/);
+    });
+
+    it('reports malicious packages (MAL-, CWE-506) as a rule of their own, apart from their vulnerabilities', async () => {
+        const more = {
+            vulns: { 'npm|left-pad': ['MAL-2024-1234', 'GHSA-aaaa-bbbb-cccc'], 'crates.io|time': ['GHSA-mal0-ware-0000'] },
+            advisories: {
+                'MAL-2024-1234': { id: 'MAL-2024-1234', summary: 'Malicious code in left-pad (npm)', affected: [{ package: { name: 'left-pad', ecosystem: 'npm' }, ranges: [{ events: [{ introduced: '0' }] }] }] },
+                'GHSA-aaaa-bbbb-cccc': { id: 'GHSA-aaaa-bbbb-cccc', summary: 'ReDoS', database_specific: { severity: 'LOW' } },
+                'GHSA-mal0-ware-0000': { id: 'GHSA-mal0-ware-0000', summary: 'Embedded malicious code in time', database_specific: { severity: 'CRITICAL', cwe_ids: ['CWE-506'] } }
+            }
+        };
+        const r = await vulnerableDependencies(project(), { osv: true }, { fetch: osv([], more) });
+        const leftPad = r.findings.filter(f => f.subject === 'left-pad@1.3.0');
+        expect(leftPad.map(f => `${f.rule} ${f.severity}`).sort()).toEqual(['malicious-dependency error', 'vulnerable-dependency info']);
+        const malware = leftPad.find(f => f.rule === 'malicious-dependency')!;
+        expect(malware).toMatchObject({ category: 'security', source: 'osv', loc: { file: 'package-lock.json', line: 20 } });
+        expect(malware.message).toContain('MAL-2024-1234: Malicious code in left-pad (npm)');
+        expect(malware.fix).toMatch(/Remove left-pad.*rotate the credentials/s);
+        expect(r.findings.find(f => f.subject === 'time@0.1.42')).toMatchObject({ rule: 'malicious-dependency' });
+        expect(r.notes[0]).toMatch(/3 with known vulnerabilities, 2 reported as malicious/);
     });
 
     it('notes an unreachable database instead of failing', async () => {

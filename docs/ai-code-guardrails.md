@@ -323,7 +323,7 @@ December 2026.
 | 19 | Feedback | Per-rule acceptance in the review summary | review markers | done |
 | 20 | Conventions | A catalogue of the patterns, principles (*The Pragmatic Programmer*) and anti-patterns checked, each explained in Fowler's pattern form with an example, selectable per project (`checks`) and in the editor; edits shown file by file, before/after | pattern recognition, quality rules, quick fixes | done (`catalogue/`, `quality/practices.ts`, [patterns-and-practices.md](patterns-and-practices.md)) |
 | 21 | Feedback | How often counterexamples are real, per rule, every counterexample replayed | `replay.ts` | done (`pflow bench`); no published numbers yet |
-| 22 | Best practice | Known vulnerabilities of the locked dependency versions (OSV), private names never sent | lockfiles | done (`advisories/`, `--osv`) |
+| 22 | Best practice | Known vulnerabilities of the locked dependency versions (OSV), private names never sent; malicious packages (OSV `MAL-…`) as a rule of their own | lockfiles | done (`advisories/`, `--osv`, `malicious-dependency`) |
 | 23 | Quality | Hotspots: complexity weighed by git churn | complexity measures | done (file-level churn) |
 | 24 | Architecture | The code base's C4 model compared with its code, in every analysis | the project map | done (`c4/drift.ts`, `pflow c4 --check`) |
 | 25 | Platforms | VS Code extension: findings on save, verified fixes as quick fixes | the CLI | done (`packages/vscode`), not published to the Marketplace |

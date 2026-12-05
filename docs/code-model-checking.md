@@ -606,14 +606,19 @@ What is read for each language:
   `Pipfile`; the standard library and what is installed come from `python3`.
 - **Go:** `go.mod`.
 
-**Known vulnerabilities (OSV).** With `--osv` (or `"advisories": { "osv": true }`), the exact versions
-the project installs are checked against the [OSV](https://osv.dev) database. They are read from
+#### Dependency risks (OSV, licences)
+
+**Known vulnerabilities and malware (OSV).** With `--osv` (or `"advisories": { "osv": true }`), the
+exact versions the project installs are checked against the [OSV](https://osv.dev) database. They are read from
 `package-lock.json`, `poetry.lock`, `uv.lock`, pinned `requirements*.txt` lines, `Cargo.lock`,
 `go.mod`, `composer.lock` and literal versions in `pom.xml`.
 
 | rule | severity | when |
 | --- | --- | --- |
 | `vulnerable-dependency` | error for critical and high advisories, warning for moderate, info for low | A locked version has known vulnerabilities. The finding names the advisories (GHSA, CVE) and the versions that fix them, on the lockfile's line. |
+| `malicious-dependency` | error | A locked version is reported as malicious: an OSV `MAL-…` entry (the [OpenSSF malicious-packages](https://github.com/ossf/malicious-packages) feed) or an advisory with CWE-506 (embedded malicious code). Upgrading is not the fix: remove the package and rotate the credentials the machines that installed it could reach (developer machines, CI), as its install scripts may already have run. |
+
+A package with both a malware report and ordinary vulnerabilities gets one finding of each rule.
 
 Only package names and versions are sent to osv.dev, never code. Local, linked and workspace
 packages, packages from another registry than the public one, and names matching `private` are
@@ -1175,7 +1180,7 @@ jobs:
 | `check-run` | `false` | also post a check run named ProvenFlow with every finding as an annotation (`checks: write`) |
 | `fix` | `true` | propose verified fixes, posted as suggestions |
 | `fix-pr` | `false` | also open one pull request into the pull request's branch with every verified fix (needs `contents: write` and `pull-requests: write`; not for pull requests from forks) |
-| `osv` | `false` | report known vulnerabilities of the locked dependency versions, from osv.dev (sends package names and versions, never code) |
+| `osv` | `false` | report known vulnerabilities and malicious packages among the locked dependency versions, from osv.dev (sends package names and versions, never code) |
 | `files` | `false` | review the whole changed files, not only the changed lines |
 | `semgrep` / `cbmc` / `infer` | `true` / `false` / `false` | install the analyser on the runner |
 | `incremental` | `true` | keep each run in the Actions cache, and re-analyse only what a push changed |

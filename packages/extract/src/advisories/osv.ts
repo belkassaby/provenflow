@@ -3,6 +3,9 @@
  * lockfiles are asked about in batches, and each vulnerability's advisory gives its severity and the
  * versions that fix it. Only package names and versions are sent, never code, and never the project's
  * own packages (see lockfiles.ts) or those the config lists as private. Answers are cached for a day.
+ *
+ * Reports of malicious packages (OSV ids MAL-..., from the OpenSSF malicious-packages feed) are not
+ * vulnerabilities to upgrade away from: they are a rule of their own, `malicious-dependency`.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -22,7 +25,7 @@ export interface OsvVulnerability {
     id: string;
     summary?: string;
     aliases?: string[];
-    database_specific?: { severity?: string };
+    database_specific?: { severity?: string; cwe_ids?: string[] };
     affected?: Array<{ package?: { name?: string; ecosystem?: string }; ranges?: Array<{ events?: Array<{ fixed?: string }> }> }>;
 }
 
@@ -48,9 +51,8 @@ export async function vulnerableDependencies(root: string, config: AdvisoriesCon
     try {
         const ids = await client.query(sent);
         const advisories = await client.advisories([...new Set(ids.flat())]);
-        const findings = sent.flatMap((p, i) => (ids[i].length ? [findingOf(p, ids[i].map(id => advisories.get(id) ?? { id }))] : []));
-        const kept = all.length - sent.length;
-        return { findings, notes: [`OSV: ${sent.length} locked package version(s) checked${kept ? `, ${kept} private one(s) not sent` : ''}; ${findings.length} with known vulnerabilities.`] };
+        const findings = sent.flatMap((p, i) => findingsOf(p, ids[i].map(id => advisories.get(id) ?? { id })));
+        return { findings, notes: [checkedNote(sent.length, all.length - sent.length, findings)] };
     } catch (error) {
         return { findings: [], notes: [`OSV: the vulnerability database could not be asked (${(error as Error).message}).`] };
     }
@@ -131,7 +133,39 @@ function label(v: OsvVulnerability): string {
     return `${v.id}${cve && cve !== v.id ? ` (${cve})` : ''}${v.summary ? `: ${v.summary}` : ''}`;
 }
 
-function findingOf(p: LockedPackage, vulns: OsvVulnerability[]): Finding {
+function checkedNote(sent: number, kept: number, findings: Finding[]): string {
+    const count = (rule: string) => new Set(findings.filter(f => f.rule === rule).map(f => f.subject)).size;
+    const malicious = count('malicious-dependency');
+    return `OSV: ${sent} locked package version(s) checked${kept ? `, ${kept} private one(s) not sent` : ''}; ${count('vulnerable-dependency')} with known vulnerabilities${malicious ? `, ${malicious} reported as malicious` : ''}.`;
+}
+
+/** A report of a malicious package (OpenSSF malicious-packages: MAL-...; GitHub's malware advisories: CWE-506). */
+export function isMalicious(v: OsvVulnerability): boolean {
+    return v.id.startsWith('MAL-') || !!v.aliases?.some(a => a.startsWith('MAL-')) || !!v.database_specific?.cwe_ids?.includes('CWE-506');
+}
+
+/** A package's findings: one for the malware reports, one for the vulnerabilities. */
+function findingsOf(p: LockedPackage, vulns: OsvVulnerability[]): Finding[] {
+    const malware = vulns.filter(isMalicious);
+    const others = vulns.filter(v => !isMalicious(v));
+    return [...(malware.length ? [maliciousFinding(p, malware)] : []), ...(others.length ? [vulnerableFinding(p, others)] : [])];
+}
+
+function maliciousFinding(p: LockedPackage, reports: OsvVulnerability[]): Finding {
+    const listed = reports.slice(0, SHOWN_IDS).map(label).join('; ');
+    return {
+        rule: 'malicious-dependency',
+        category: 'security',
+        severity: 'error',
+        subject: `${p.name}@${p.version}`,
+        message: `${p.file} installs ${p.name} ${p.version}, which is reported as malicious (OSV): ${listed}. Its code may already have run when it was installed (install scripts, imports in build tools).`,
+        fix: `Remove ${p.name} from the manifest and the lockfile and delete the installed copy; check that the name is the package you meant (malicious packages imitate popular names). Then rotate the credentials the machines that installed it could reach (developer machines, CI: tokens, SSH and cloud keys). See https://osv.dev/vulnerability/${reports[0].id}.`,
+        loc: { file: p.file, line: p.line },
+        source: 'osv'
+    };
+}
+
+function vulnerableFinding(p: LockedPackage, vulns: OsvVulnerability[]): Finding {
     const severity = vulns.map(severityOf).sort((a, b) => RANK[a] - RANK[b])[0];
     const fixed = fixedVersions(p, vulns);
     const listed = vulns.slice(0, SHOWN_IDS).map(label).join('; ');
