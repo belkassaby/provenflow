@@ -5,15 +5,18 @@
  * own packages (see lockfiles.ts) or those the config lists as private. Answers are cached for a day.
  *
  * Reports of malicious packages (OSV ids MAL-..., from the OpenSSF malicious-packages feed) are not
- * vulnerabilities to upgrade away from: they are a rule of their own, `malicious-dependency`.
+ * vulnerabilities to upgrade away from: they are a rule of their own, `malicious-dependency`. Given the
+ * facts of the code, each finding says whether the code imports the package (reachability.ts).
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AdvisoriesConfig } from '../config.js';
+import type { Facts } from '../ir.js';
 import type { Finding, Severity } from '../models.js';
 import { matchesAny } from '../scan.js';
 import { lockedPackages, type LockedPackage } from './lockfiles.js';
+import { reachabilityOf, reachFix, reachSentence, reachSeverity, type AffectedSymbols, type Reachability } from './reachability.js';
 
 export const OSV_URL = 'https://api.osv.dev';
 const BATCH = 1000;
@@ -26,7 +29,7 @@ export interface OsvVulnerability {
     summary?: string;
     aliases?: string[];
     database_specific?: { severity?: string; cwe_ids?: string[] };
-    affected?: Array<{ package?: { name?: string; ecosystem?: string }; ranges?: Array<{ events?: Array<{ fixed?: string }> }> }>;
+    affected?: Array<AffectedSymbols & { package?: { name?: string; ecosystem?: string }; ranges?: Array<{ events?: Array<{ fixed?: string }> }> }>;
 }
 
 export interface AdvisoryOptions {
@@ -36,6 +39,8 @@ export interface AdvisoryOptions {
     cacheDir?: string;
     /** Folders and files left out (the config's `exclude`). */
     exclude?: string[];
+    /** The facts of the code: each finding then says whether the code imports the package (reachability). */
+    facts?: Facts;
 }
 
 export interface AdvisoryResult {
@@ -51,7 +56,11 @@ export async function vulnerableDependencies(root: string, config: AdvisoriesCon
     try {
         const ids = await client.query(sent);
         const advisories = await client.advisories([...new Set(ids.flat())]);
-        const findings = sent.flatMap((p, i) => findingsOf(p, ids[i].map(id => advisories.get(id) ?? { id })));
+        const reach = options.facts ? reachabilityOf(options.facts) : undefined;
+        const findings = sent.flatMap((p, i) => {
+            const vulns = ids[i].map(id => advisories.get(id) ?? { id });
+            return vulns.length ? findingsOf(p, vulns, reach?.(p, vulns.flatMap(v => v.affected ?? []))) : [];
+        });
         return { findings, notes: [checkedNote(sent.length, all.length - sent.length, findings)] };
     } catch (error) {
         return { findings: [], notes: [`OSV: the vulnerability database could not be asked (${(error as Error).message}).`] };
@@ -145,28 +154,31 @@ export function isMalicious(v: OsvVulnerability): boolean {
 }
 
 /** A package's findings: one for the malware reports, one for the vulnerabilities. */
-function findingsOf(p: LockedPackage, vulns: OsvVulnerability[]): Finding[] {
+function findingsOf(p: LockedPackage, vulns: OsvVulnerability[], reach: Reachability | undefined): Finding[] {
     const malware = vulns.filter(isMalicious);
     const others = vulns.filter(v => !isMalicious(v));
-    return [...(malware.length ? [maliciousFinding(p, malware)] : []), ...(others.length ? [vulnerableFinding(p, others)] : [])];
+    const found = [...(malware.length ? [maliciousFinding(p, malware, reach)] : []), ...(others.length ? [vulnerableFinding(p, others, reach)] : [])];
+    return reach?.imports.length ? found.map(f => ({ ...f, related: reach.imports })) : found;
 }
 
-function maliciousFinding(p: LockedPackage, reports: OsvVulnerability[]): Finding {
+const reachText = (reach: Reachability | undefined, name: string) => (reach ? ` ${reachSentence(reach, name)}` : '');
+
+function maliciousFinding(p: LockedPackage, reports: OsvVulnerability[], reach: Reachability | undefined): Finding {
     const listed = reports.slice(0, SHOWN_IDS).map(label).join('; ');
     return {
         rule: 'malicious-dependency',
         category: 'security',
         severity: 'error',
         subject: `${p.name}@${p.version}`,
-        message: `${p.file} installs ${p.name} ${p.version}, which is reported as malicious (OSV): ${listed}. Its code may already have run when it was installed (install scripts, imports in build tools).`,
-        fix: `Remove ${p.name} from the manifest and the lockfile and delete the installed copy; check that the name is the package you meant (malicious packages imitate popular names). Then rotate the credentials the machines that installed it could reach (developer machines, CI: tokens, SSH and cloud keys). See https://osv.dev/vulnerability/${reports[0].id}.`,
+        message: `${p.file} installs ${p.name} ${p.version}, which is reported as malicious (OSV): ${listed}. Its code may already have run when it was installed (install scripts, imports in build tools).${reachText(reach, p.name)}`,
+        fix: `Remove ${p.name}${reach?.kind === 'transitive' && reach.via ? ` (or ${reach.via[0]}, which brings it in)` : ''} from the manifest and the lockfile and delete the installed copy; check that the name is the package you meant (malicious packages imitate popular names), and if the report covers only some releases of a package you need (a compromised release), pin one it does not cover. Then rotate the credentials the machines that installed it could reach (developer machines, CI: tokens, SSH and cloud keys). See https://osv.dev/vulnerability/${reports[0].id}.`,
         loc: { file: p.file, line: p.line },
         source: 'osv'
     };
 }
 
-function vulnerableFinding(p: LockedPackage, vulns: OsvVulnerability[]): Finding {
-    const severity = vulns.map(severityOf).sort((a, b) => RANK[a] - RANK[b])[0];
+function vulnerableFinding(p: LockedPackage, vulns: OsvVulnerability[], reach: Reachability | undefined): Finding {
+    const severity = reachSeverity(vulns.map(severityOf).sort((a, b) => RANK[a] - RANK[b])[0], reach);
     const fixed = fixedVersions(p, vulns);
     const listed = vulns.slice(0, SHOWN_IDS).map(label).join('; ');
     const more = vulns.length > SHOWN_IDS ? `; and ${vulns.length - SHOWN_IDS} more` : '';
@@ -175,10 +187,11 @@ function vulnerableFinding(p: LockedPackage, vulns: OsvVulnerability[]): Finding
         category: 'security',
         severity,
         subject: `${p.name}@${p.version}`,
-        message: `${p.file} installs ${p.name} ${p.version}, which has ${vulns.length} known vulnerabilit${vulns.length === 1 ? 'y' : 'ies'} (OSV): ${listed}${more}.`,
-        fix: fixed.length
-            ? `Upgrade ${p.name} to a version with the fixes (${fixed.join(', ')}), or to the latest, and update the lockfile. See https://osv.dev/vulnerability/${vulns[0].id}.`
-            : `No fixed version is published: check https://osv.dev/vulnerability/${vulns[0].id} for a workaround, or replace ${p.name}.`,
+        message: `${p.file} installs ${p.name} ${p.version}, which has ${vulns.length} known vulnerabilit${vulns.length === 1 ? 'y' : 'ies'} (OSV): ${listed}${more}.${reachText(reach, p.name)}`,
+        fix:
+            (fixed.length
+                ? `Upgrade ${p.name} to a version with the fixes (${fixed.join(', ')}), or to the latest, and update the lockfile. See https://osv.dev/vulnerability/${vulns[0].id}.`
+                : `No fixed version is published: check https://osv.dev/vulnerability/${vulns[0].id} for a workaround, or replace ${p.name}.`) + reachFix(reach, p.name),
         loc: { file: p.file, line: p.line },
         source: 'osv'
     };

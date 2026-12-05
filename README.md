@@ -32,7 +32,8 @@ AI-generated code base, or a pull request:
 - it checks what AI-generated code most often gets wrong: duplicated code and re-implemented
   helpers, complexity (Cognitive Complexity, nesting), naming conventions, imports of packages that
   do not exist, known vulnerabilities and malicious packages among the locked dependency versions
-  (from [OSV](https://osv.dev), opt-in), and changed lines no test runs or checks (coverage reports,
+  (from [OSV](https://osv.dev), opt-in, each with whether the code imports the package or only
+  another package brings it in), and changed lines no test runs or checks (coverage reports,
   mutation testing). Hotspots rank complex functions by how often git says their file changes, and
   `pflow trends` shows how the measures moved over the runs, for one code base or all of an
   owner's projects. The

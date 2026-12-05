@@ -63,7 +63,7 @@ export function dependencyFindings(facts: Facts, skip: (file: string) => boolean
 
 const BUILTINS = new Set(builtinModules.flatMap(m => [m, m.split('/')[0]]));
 
-function packageName(spec: string): string {
+export function packageName(spec: string): string {
     const parts = spec.split('/');
     return spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
 }
@@ -165,7 +165,7 @@ function javascriptProblem(project: JavascriptProject, root: string, file: strin
 // ------------------------------------------------------------------------------- Python
 
 /** Import names whose distribution is named differently. */
-const PYTHON_DISTRIBUTIONS: Record<string, string> = {
+export const PYTHON_DISTRIBUTIONS: Record<string, string> = {
     yaml: 'pyyaml',
     cv2: 'opencv_python',
     pil: 'pillow',
@@ -190,10 +190,10 @@ const PYTHON_DISTRIBUTIONS: Record<string, string> = {
     typing_extensions: 'typing_extensions'
 };
 
-const normalize = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '_');
+export const normalize = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '_');
 
 /** Distribution names in the project's Python manifests, and the first manifest found. */
-function pythonDeclared(root: string): { declared: Set<string>; manifest?: string } {
+export function pythonDeclared(root: string): { declared: Set<string>; manifest?: string } {
     const declared = new Set<string>();
     const manifests: string[] = [];
     const add = (names: Iterable<string>) => {

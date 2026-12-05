@@ -620,6 +620,29 @@ exact versions the project installs are checked against the [OSV](https://osv.de
 
 A package with both a malware report and ordinary vulnerabilities gets one finding of each rule.
 
+**Reachability.** Each `vulnerable-dependency` and `malicious-dependency` finding says how the code
+reaches the package, from the imports the front ends read (TypeScript/JavaScript, Python, Go and
+Rust; nothing is said for Packagist and Maven packages):
+- **imported** by a source file under the lockfile's folder: reachable at import level. The finding
+  names the importing files (also as related locations in SARIF) and keeps its severity.
+- **declared but not imported:** the project declares it, but no source file imports it. The
+  severity stays, since a tool, a plugin or a script may still load it.
+- **transitive:** only another package brings it in, and no source file imports it. The finding is
+  a level less severe (error → warning → info) and names the chain of packages that brings it in
+  when the lockfile records it (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`,
+  pip-compile's `# via` comments in `requirements.txt`; `go.mod`'s `// indirect` marks transitive
+  modules without saying through which). The fix names the direct dependency to upgrade, or the
+  package manager's overrides.
+
+A malicious package stays an error whatever its reachability: its install scripts run whether the
+code imports it or not.
+
+Where an advisory lists the affected functions (Go's `imports[].symbols`, RustSec's
+`affects.functions`, `affected_functions` in `ecosystem_specific` or `database_specific`), the
+importing files are searched for calls of them by name, and the finding says whether any is called
+and where. This is best effort: a call through an alias, a re-export or a dynamic import is not
+seen, so it never changes the severity.
+
 Only package names and versions are sent to osv.dev, never code. Local, linked and workspace
 packages, packages from another registry than the public one, and names matching `private` are
 never sent. Answers are cached for a day in `.provenflow/cache/osv`. When osv.dev cannot be reached,

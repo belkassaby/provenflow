@@ -137,7 +137,7 @@ export async function extractProject(folder: string, options: ExtractOptions = {
         progress('verify', `Checking model ${i + 1}/${n} with ${options.checker ? 'nuXmv' : 'the explicit-state checker'}: ${m.subject} (${m.model.specs.length} properties)…`, i, n)
     );
     const drift = driftPhase(run);
-    const analysed = withAdvisories(await analyzersPhase(run, facts), await advisoriesPhase(run));
+    const analysed = withAdvisories(await analyzersPhase(run, facts), await advisoriesPhase(run, facts));
     const tools = { ...analysed, notes: [...analysed.notes, ...drift.notes] };
 
     let findings = dedupe([
@@ -332,12 +332,12 @@ function driftPhase(run: Run): { findings: Finding[]; notes: string[] } {
 }
 
 /** Known vulnerabilities of the locked dependency versions (osv.dev), when asked for; not when checking a proposed change. */
-async function advisoriesPhase(run: Run): Promise<AdvisoryResult | undefined> {
+async function advisoriesPhase(run: Run, facts: Facts): Promise<AdvisoryResult | undefined> {
     const { root, config, options, progress } = run;
     const advisories = { ...config.advisories, osv: options.osv || config.advisories?.osv };
     if (!advisories.osv || options.rerunOf) return undefined;
     await progress('analyzers', 'Asking the OSV database about the locked dependency versions…');
-    return vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude });
+    return vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude, facts });
 }
 
 function withAdvisories(tools: AnalyzerOutput, advisories: AdvisoryResult | undefined): AnalyzerOutput {
