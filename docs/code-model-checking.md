@@ -1487,7 +1487,43 @@ request exists (recipes in `examples/ci/`):
   widget) and `report.sarif` in `sast` (`examples/ci/gitlab-ci.yml`).
 - **reviewdog** (GitHub, GitLab, Gerrit, Bitbucket, Gitea): `reviewdog -f=rdjson
   -filter-mode=added < report.rdjson` (`examples/ci/reviewdog.yml`).
+- **Azure DevOps:** `pflow review --azure` (below).
 - **Anything else:** the exit code (5 on new findings), `report.sarif` and `report.json`.
+
+### Azure DevOps pull requests
+
+`pflow review . --azure --new-only`, in an Azure Pipelines run that validates a pull request,
+posts the review to the pull request in Azure Repos:
+- a **status** `code-review/provenflow`: `succeeded`, or `failed` when a finding fails the check
+  (`--fail-on`, and the stricter policy on agent-written lines), with the counts in its description
+  and a link to the run. A branch policy (Status checks) can require it. When the review cannot be
+  posted, the status is `error`.
+- one **comment thread** per new finding, on its line of the changed file: the same text as the
+  GitHub comments, with verified changes as plain code blocks (Azure Repos has no one-click
+  suggestion). Threads Azure DevOps refuses are folded into the summary.
+- one **summary thread**, edited in place on each run (closed, so it does not block a "comments
+  resolved" policy).
+
+Re-runs do not repeat themselves: each thread carries the same hidden marker as the GitHub
+comments. A finding reported before gets no new thread. When it is gone, its thread gets a reply
+"✓ No longer reported at `<commit>`" and the status *fixed*.
+
+It reads the run's predefined variables: `SYSTEM_COLLECTIONURI`, `SYSTEM_TEAMPROJECT`,
+`BUILD_REPOSITORY_ID`, `SYSTEM_PULLREQUEST_PULLREQUESTID`, `SYSTEM_PULLREQUEST_SOURCECOMMITID` and
+`BUILD_BUILDID`. The base defaults to the target branch (`SYSTEM_PULLREQUEST_TARGETBRANCH`, as
+`origin/<branch>`), so check out with `fetchDepth: 0`. The token is `System.AccessToken`, which a
+step only gets when its `env` maps it:
+
+```yaml
+- checkout: self
+  fetchDepth: 0
+- script: node /tmp/provenflow/packages/server/out/cli.js review . --azure --new-only --fail-on error
+  env:
+    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+```
+
+The whole pipeline is in `examples/ci/azure-pipelines.yml`. The project's build service needs
+**Contribute to pull requests** on the repository (Project settings > Repositories > Security).
 
 ## Trends over time: pflow trends
 

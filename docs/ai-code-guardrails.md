@@ -317,7 +317,7 @@ December 2026.
 | 13 | Conventions | `pflow init`: config proposed with evidence | paradigm profile, pattern confidence | done |
 | 14 | Conventions | Naming consistency, from the config, the project or the style guide | identifier facts | done (notes) |
 | 15 | Conventions | Instruction files read from the base revision as candidate rules, kept only if they validate | LLM trust model | done (`pflow init --instructions`) |
-| 16 | Platforms | GitLab Code Quality, rdjson (reviewdog), Azure PR status; Checks API in batches of 50 | `report.ts`, `review.ts` | done, except the Azure DevOps status |
+| 16 | Platforms | GitLab Code Quality, rdjson (reviewdog), Azure PR status; Checks API in batches of 50 | `report.ts`, `review.ts` | done (`azure-devops.ts`, `pflow review --azure`: a pull-request status, threads on changed lines, a summary thread) |
 | 17 | Best practice | Hallucinated dependencies: imports neither declared nor installed | import facts | done for TypeScript/JavaScript, Python and Go; no registry lookup |
 | 18 | Agents | Stricter policy for agent-written lines (trailers, Git AI notes) | item 2 | done; Agent Trace records are not read yet |
 | 19 | Feedback | Per-rule acceptance in the review summary | review markers | done |

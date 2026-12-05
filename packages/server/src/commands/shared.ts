@@ -25,6 +25,7 @@ export const OPTIONS = {
     files: { type: 'boolean', default: false },
     github: { type: 'boolean', default: false },
     'github-out': { type: 'string' },
+    azure: { type: 'boolean', default: false },
     'check-run': { type: 'boolean', default: false },
     state: { type: 'string' },
     'no-analyzers': { type: 'boolean', default: false },

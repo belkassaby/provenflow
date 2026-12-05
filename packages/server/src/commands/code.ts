@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
     annotations,
+    azureBase,
     baselinePath,
     baselineReference,
     baseOverrides,
@@ -48,6 +49,7 @@ import {
     type ReviewPayload,
     type ReviewRun
 } from '@provenflow/extract';
+import { postToAzure } from './azure.js';
 import { proposeFixes } from './fix-pr.js';
 import { checksOf, clearProgress, failOnLevel, githubBase, nuxmvChecker, progressOutput, type Values } from './shared.js';
 
@@ -100,7 +102,7 @@ export async function reviewCommand(dir: string, values: Values): Promise<number
     const run = await runReview(dir, {
         ...options,
         previous: readState(values.state),
-        base: values.base ?? githubBase(),
+        base: values.base ?? githubBase() ?? azureBase(),
         scope: values.files ? 'files' : 'lines',
         newOnly: values['new-only'],
         baseline: values['no-baseline'] ? false : values.baseline,
@@ -120,12 +122,19 @@ export async function reviewCommand(dir: string, values: Values): Promise<number
     run.notes.forEach(n => console.error(`note: ${n}`));
     // In GitHub Actions, the findings also show on the Files tab of the pull request.
     if (process.env['GITHUB_ACTIONS'] === 'true') annotations(run.relevant.slice(0, 50)).forEach(line => console.log(line));
+    const posted = await postReview(run, body, comments, values);
+    if (posted !== 0) return posted;
+    if (values['fix-pr']) await proposeFixes(dir, run.relevant, values);
+    return run.failing.length > 0 ? 5 : 0;
+}
+
+/** --github / --github-out and --azure: the review on the pull request; non-zero when it cannot be posted. */
+async function postReview(run: ReviewRun, body: string, comments: ReviewPayload['comments'], values: Values): Promise<number> {
     if (values.github || values['github-out']) {
         const posted = await postToGithub(run, body, comments, values);
         if (posted !== 0) return posted;
     }
-    if (values['fix-pr']) await proposeFixes(dir, run.relevant, values);
-    return run.failing.length > 0 ? 5 : 0;
+    return values.azure ? postToAzure(run, body, comments) : 0;
 }
 
 /** pflow fix-pr: the verified fixes of every finding (of the changed lines with --base) as one pull request. */

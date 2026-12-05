@@ -52,13 +52,15 @@ Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rus
                                                  other, and where code belongs; --merge adds them to the
                                                  code base's own workspace.dsl
   pflow review <dir> [--base <git-ref>] [--files] [--new-only] [--mutate N] [--coverage report]...
-               [--fix] [--github] [--check-run] [--github-out file] [--state dir] [--fail-on ...]
+               [--fix] [--github] [--check-run] [--github-out file] [--azure] [--state dir] [--fail-on ...]
                [--llm provider:model --summary]
                                                  the findings on the lines changed since --base; --new-only
                                                  drops those the base already had; --mutate mutation-tests
                                                  N changed lines; --github posts a pull-request review
                                                  (new findings only on later pushes), --check-run a check
                                                  run; --github-out writes the review to a file (forks);
+                                                 --azure posts threads and a status to an Azure DevOps
+                                                 pull request (Azure Pipelines, SYSTEM_ACCESSTOKEN);
                                                  --summary adds the LLM's summary of the change (never a
                                                  finding, never gates)
   pflow post-review <review.json>                posts a review written by --github-out (a trusted

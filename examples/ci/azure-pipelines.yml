@@ -1,0 +1,38 @@
+# Azure Pipelines: ProvenFlow's review of each pull request in Azure Repos. New findings on the
+# changed lines become comment threads, a summary thread is kept up to date, and the pull request
+# gets a "code-review/provenflow" status (succeeded or failed) that a branch policy can require.
+#
+# Set this pipeline as a build validation of the target branch (Branch policies > Build validation).
+# The project's build service needs "Contribute to pull requests" on the repository (Project
+# settings > Repositories > Security), or the threads and the status are refused.
+trigger: none
+
+pr:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 0 # the target branch (origin/main) is the review's base
+
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '22.x'
+
+  - script: |
+      git clone --depth 1 https://github.com/belkassaby/provenflow.git /tmp/provenflow
+      cd /tmp/provenflow
+      npm ci --no-audit --no-fund -w @provenflow/language -w @provenflow/extract -w @provenflow/server
+      npm run build -w @provenflow/language && npm run build -w @provenflow/extract && npm run build -w @provenflow/server
+    displayName: Build ProvenFlow
+
+  # --azure reads System.PullRequest.* and posts with System.AccessToken; the base defaults to the
+  # target branch (System.PullRequest.TargetBranch). Exit code 5 when a finding fails the check.
+  - script: node /tmp/provenflow/packages/server/out/cli.js review . --azure --new-only --fail-on error
+    displayName: ProvenFlow review
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
