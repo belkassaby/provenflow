@@ -70,6 +70,10 @@ Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rus
                                                  complexity, findings fixed and introduced
   pflow mutate <dir> [--base <git-ref>] [--max N] [--test command]
                                                  mutation testing of the changed lines (one mutant per line)
+  pflow trends [<dir>...] [--projects] [--backfill N] [--last N] [--json] [-o file]
+               [--html file [--report-url url]]
+                                                 how the measures moved over the runs; --html writes a
+                                                 self-contained dashboard page (offline, light and dark)
   pflow bench <dir>... [--labels feedback.json]... [--fail-on-labels] [-o file] [--json]
                                                  how often counterexamples are real (replayed on the
                                                  code); with --labels, the findings people answered as

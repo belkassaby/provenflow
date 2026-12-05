@@ -33,6 +33,7 @@ export * from './report.js';
 export { precisionMarkdown, precisionOf, totalPrecision, type PrecisionProject, type PrecisionRow } from './precision.js';
 export { applyEdits, combineVerifiedFixes, commitFiles, fixPullRequestBody, openFixPullRequest, pushCommit, readerAt, type CombinedFixes, type FixPullRequest } from './fix-pr.js';
 export { appendHistory, commitsToBackfill, DEFAULT_HISTORY, historyEntry, historyPath, readHistory, recordRun, sparkline, trendsMarkdown, trendTable, type HistoryEntry } from './history.js';
+export { dashboardHtml, reportSummary, type DashboardOptions, type DashboardProject, type ReportSummary } from './dashboard.js';
 export { listSourceFiles } from './scan.js';
 export { CATALOGUE, catalogueMarkdown, practiceOf, selectedPractices, type Practice, type PracticeKind } from './catalogue/index.js';
 export { LANGUAGES } from './treesitter/frontend.js';

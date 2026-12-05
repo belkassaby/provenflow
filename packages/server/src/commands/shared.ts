@@ -60,6 +60,8 @@ export const OPTIONS = {
     last: { type: 'string' },
     backfill: { type: 'string' },
     projects: { type: 'boolean', default: false },
+    html: { type: 'string' },
+    'report-url': { type: 'string' },
     'fix-pr': { type: 'boolean', default: false },
     port: { type: 'string' },
     host: { type: 'string' },

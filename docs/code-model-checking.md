@@ -1434,6 +1434,33 @@ measured twice keeps its latest measure. `--backfill` analyses the older version
 checking them out (no analysers, no replay), so it changes nothing in the working tree. `.provenflow/`
 is gitignored: in CI, keep the history in the cache or point `history` at a committed file.
 
+### A dashboard: `pflow trends --html`
+
+```sh
+pflow trends --html dashboard.html                       # this code base
+pflow trends --projects --html site/index.html --report-url '{project}/report.md'
+```
+
+`--html <file>` writes the trends as one self-contained static page instead of Markdown:
+
+- a chart of each measure over the runs (errors, warnings, duplicated code, complexity, false
+  properties, coverage, single-author hotspots, files of authors who left, coupled files across
+  parts, code lines), with the values in a table under each chart and on hover over each point;
+- with several code bases (`--projects`, or several folders), their latest measures side by side,
+  each with a sparkline;
+- the latest analysis of each code base, from its `.provenflow/extract/report.json`: findings, the
+  top hotspots, the hotspots only one author changed, the files of authors who left and the coupled
+  files across parts;
+- a link to each report: `--report-url` (`{project}` is replaced by the code base's folder name), or
+  else the path of its `.provenflow/extract/report.md` from the page.
+
+The page has no script, font or external resource (its Content-Security-Policy forbids them), so it
+works offline and can be published as is. The charts are inline SVG, it follows the system's light
+or dark mode, and every name in it is escaped. `examples/ci/pages-dashboard.yml` is a workflow that
+analyses the default branch, keeps the history in the Actions cache (backfilling 12 commits on the
+first run) and publishes the dashboard with the latest report to GitHub Pages. The report names
+authors as git does: for a public page, set `"hotspots": { "ownership": { "anonymous": true } }`.
+
 ## Every verified fix as one pull request: pflow fix-pr
 
 ```sh

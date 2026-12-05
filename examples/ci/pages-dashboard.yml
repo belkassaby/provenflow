@@ -1,0 +1,77 @@
+# .github/workflows/provenflow-dashboard.yml: the quality dashboard of the code base on GitHub Pages.
+# Each run analyses the default branch (pflow extract), adds its measures to the history kept in
+# the Actions cache, and publishes `pflow trends --html` (one static page: no script, no network)
+# with the latest report next to it. Turn on Pages with "GitHub Actions" as the source first
+# (Settings > Pages). To keep the history in the repository instead, point "history" in
+# provenflow.config.json at a committed file and commit it from the job.
+# The page and the report show the authors' names as git shows them; for a public site, set
+# "hotspots": { "ownership": { "anonymous": true } } in provenflow.config.json to show "author 1"...
+name: ProvenFlow dashboard
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1' # every Monday, so ownership (authors who left) stays current
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provenflow-dashboard
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # the whole history: hotspots, ownership and change coupling come from git log
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: Install ProvenFlow
+        run: |
+          git clone --depth 1 https://github.com/belkassaby/provenflow.git "$HOME/provenflow"
+          cd "$HOME/provenflow" && npm ci --no-audit --no-fund -w @provenflow/language -w @provenflow/extract -w @provenflow/server
+          npm run build -w @provenflow/language && npm run build -w @provenflow/extract && npm run build -w @provenflow/server
+          mkdir -p "$HOME/.local/bin" && printf '#!/bin/sh\nexec node "%s/packages/server/out/cli.js" "$@"\n' "$HOME/provenflow" > "$HOME/.local/bin/pflow" && chmod +x "$HOME/.local/bin/pflow"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The history of earlier runs: the newest cache entry (each run saves a new one).
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .provenflow/history.jsonl
+          key: provenflow-history-${{ github.run_id }}
+          restore-keys: provenflow-history-
+      # The first run measures 12 older commits, so the charts show a trend from day one.
+      - name: Backfill the history
+        if: hashFiles('.provenflow/history.jsonl') == ''
+        run: pflow trends . --backfill 12 --quiet > /dev/null
+      - name: Analyse
+        run: pflow extract . --fail-on none
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .provenflow/history.jsonl
+          key: provenflow-history-${{ github.run_id }}
+      - name: Build the dashboard
+        run: |
+          mkdir -p site
+          cp .provenflow/extract/report.md .provenflow/extract/report.json site/
+          pflow trends . --html site/index.html --report-url report.md
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
