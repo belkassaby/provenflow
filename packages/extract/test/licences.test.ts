@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -5,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { dependencyLicences, metadataLicence } from '../src/advisories/licences.js';
 import { licenceRejections, parseLicence, type LicenceRules } from '../src/advisories/spdx.js';
 import { extractProject } from '../src/project.js';
+import { runReview } from '../src/review-run.js';
 
 const scratch = mkdtempSync(join(tmpdir(), 'provenflow-licences-test-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -140,5 +142,23 @@ describe('licences of the dependencies', () => {
         const r = await extractProject(root, { analyzers: false, confirm: false, config: { advisories: { licenses: { deny: ['AGPL-*'] } } } });
         expect(r.findings.filter(f => f.rule === 'dependency-licence').map(f => f.subject)).toEqual(['copyleft@2.0.0']);
         expect(r.notes.some(n => n.startsWith('Licences: '))).toBe(true);
+    });
+});
+
+describe('a review of a change to the lockfile only', () => {
+    it('reads the base revision\'s lockfile, so a newly locked package is new', async () => {
+        const root = mkdtempSync(join(scratch, 'review-'));
+        const lock = (packages: Record<string, unknown>) => JSON.stringify({ name: 'shop', lockfileVersion: 3, packages: { '': { name: 'shop' }, ...packages } }, null, 2);
+        const config = { advisories: { licenses: { deny: ['AGPL-*'] } }, hotspots: false as const };
+        write(root, { 'package-lock.json': lock({ 'node_modules/lodash': entry('lodash', '4.17.21', { license: 'MIT' }) }), 'src/index.ts': 'export const one = 1;\n' });
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'Jane', GIT_AUTHOR_EMAIL: 'jane@example.org', GIT_COMMITTER_NAME: 'Jane', GIT_COMMITTER_EMAIL: 'jane@example.org' } });
+        git('init', '-q');
+        git('add', '.');
+        git('commit', '-qm', 'base');
+        write(root, { 'package-lock.json': lock({ 'node_modules/lodash': entry('lodash', '4.17.21', { license: 'MIT' }), 'node_modules/copyleft': entry('copyleft', '2.0.0', { license: 'AGPL-3.0-or-later' }) }) });
+        git('commit', '-qam', 'Add copyleft');
+        const run = await runReview(root, { analyzers: false, confirm: false, config, base: 'HEAD~1', newOnly: true, baseline: false, failOn: 'error' });
+        expect(run.relevant.filter(f => f.rule === 'dependency-licence').map(f => f.subject)).toEqual(['copyleft@2.0.0']);
+        expect(run.failing.map(f => f.rule)).toContain('dependency-licence');
     });
 });

@@ -806,6 +806,10 @@ exact versions the project installs are checked against the [OSV](https://osv.de
 
 A package with both a malware report and ordinary vulnerabilities gets one finding of each rule.
 
+In a review (`pflow review --new-only`, the Action), the base revision is analysed with its own
+lockfiles, so a package the change locks, or a version it changes to, is new: a pull request that only
+touches the lockfile is held to these checks and to the licence policy below.
+
 **Reachability.** Each `vulnerable-dependency` and `malicious-dependency` finding says how the code
 reaches the package, from the imports the front ends read (TypeScript/JavaScript, Python, Go and
 Rust; nothing is said for Packagist and Maven packages):

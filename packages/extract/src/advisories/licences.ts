@@ -13,7 +13,7 @@ import type { AdvisoriesConfig, LicensePolicy } from '../config.js';
 import type { Finding } from '../models.js';
 import { normalize as pythonName } from '../quality/dependencies.js';
 import { matchesAny } from '../scan.js';
-import { lockedPackages, type LockedPackage } from './lockfiles.js';
+import { lockedPackages, type LockedPackage, type LockfileSource } from './lockfiles.js';
 import { licenceRejections, parseLicence } from './spdx.js';
 
 export interface LicenceResult {
@@ -26,10 +26,10 @@ export function licencePolicyOn(policy: LicensePolicy | undefined): policy is Li
     return !!(policy?.deny?.length || policy?.allow?.length);
 }
 
-export function dependencyLicences(root: string, config: AdvisoriesConfig, exclude: string[] = []): LicenceResult {
+export function dependencyLicences(root: string, config: AdvisoriesConfig, exclude: string[] = [], lockfiles: LockfileSource = {}): LicenceResult {
     const policy = config.licenses;
     if (!licencePolicyOn(policy)) return { findings: [], notes: [] };
-    const packages = lockedPackages(root, exclude).filter(p => !matchesAny(p.name, config.private ?? []) && (policy.dev || !p.dev));
+    const packages = lockedPackages(root, exclude, lockfiles).filter(p => !matchesAny(p.name, config.private ?? []) && (policy.dev || !p.dev));
     if (packages.length === 0) return { findings: [], notes: ['Licences: no lockfile with exact versions found.'] };
     const reader = licenceReader(root, packages);
     const read = packages.map(p => ({ p, licence: reader(p) }));

@@ -357,10 +357,12 @@ async function advisoriesPhase(run: Run, facts: Facts): Promise<AdvisoryResult |
     const { root, config, options, progress } = run;
     const advisories = { ...config.advisories, osv: options.osv || config.advisories?.osv };
     if (options.rerunOf || (!advisories.osv && !licencePolicyOn(advisories.licenses))) return undefined;
-    const licences = dependencyLicences(root, advisories, config.exclude);
+    // Another version (a review's base) has its own lockfiles: read them as it has them.
+    const lockfiles = { read: run.readFile, extra: [...(options.overrides?.keys() ?? [])] };
+    const licences = dependencyLicences(root, advisories, config.exclude, lockfiles);
     if (!advisories.osv) return licences;
     await progress('analyzers', 'Asking the OSV database about the locked dependency versions…');
-    const osv = await vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude, facts });
+    const osv = await vulnerableDependencies(root, advisories, { fetch: options.fetch, cacheDir: options.cacheDir ? join(options.cacheDir, 'osv') : join(root, '.provenflow', 'cache', 'osv'), exclude: config.exclude, facts, lockfiles });
     return { findings: [...osv.findings, ...licences.findings], notes: [...osv.notes, ...licences.notes] };
 }
 

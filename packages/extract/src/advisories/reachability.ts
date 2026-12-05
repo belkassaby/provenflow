@@ -57,10 +57,10 @@ function pythonImportOf(specifier: string, dist: string): boolean {
 }
 
 /** Tells the reachability of locked packages from the facts of the code (lockfile graphs read once). */
-export function reachabilityOf(facts: Facts): (p: LockedPackage, affected: AffectedSymbols[]) => Reachability | undefined {
+export function reachabilityOf(facts: Facts, read?: (file: string) => string | undefined): (p: LockedPackage, affected: AffectedSymbols[]) => Reachability | undefined {
     const graphs = new Map<string, DependencyGraph | undefined>();
     const graphOf = (file: string) => {
-        if (!graphs.has(file)) graphs.set(file, dependencyGraph(facts.root, file));
+        if (!graphs.has(file)) graphs.set(file, dependencyGraph(facts.root, file, read));
         return graphs.get(file);
     };
     return (p, affected) => {

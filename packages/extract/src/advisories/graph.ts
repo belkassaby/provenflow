@@ -36,11 +36,11 @@ const GRAPH_READERS: Array<{ test: (name: string) => boolean; read: GraphReader 
 ];
 
 /** The dependency graph of a lockfile (relative to the root), or undefined when it does not say how packages were installed. */
-export function dependencyGraph(root: string, file: string): DependencyGraph | undefined {
+export function dependencyGraph(root: string, file: string, read?: (file: string) => string | undefined): DependencyGraph | undefined {
     const reader = GRAPH_READERS.find(r => r.test(basename(file)));
     if (!reader) return undefined;
     try {
-        return reader.read(readFileSync(join(root, file), 'utf8'), join(root, dirname(file)));
+        return reader.read(read ? (read(file) ?? '') : readFileSync(join(root, file), 'utf8'), join(root, dirname(file)));
     } catch {
         return undefined;
     }

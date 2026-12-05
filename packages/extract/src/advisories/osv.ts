@@ -15,7 +15,7 @@ import type { AdvisoriesConfig } from '../config.js';
 import type { Facts } from '../ir.js';
 import type { Finding, Severity } from '../models.js';
 import { matchesAny } from '../scan.js';
-import { lockedPackages, type LockedPackage } from './lockfiles.js';
+import { lockedPackages, type LockedPackage, type LockfileSource } from './lockfiles.js';
 import { reachabilityOf, reachFix, reachSentence, reachSeverity, type AffectedSymbols, type Reachability } from './reachability.js';
 
 export const OSV_URL = 'https://api.osv.dev';
@@ -41,6 +41,8 @@ export interface AdvisoryOptions {
     exclude?: string[];
     /** The facts of the code: each finding then says whether the code imports the package (reachability). */
     facts?: Facts;
+    /** Where the lockfiles are read from (the disk by default). */
+    lockfiles?: LockfileSource;
 }
 
 export interface AdvisoryResult {
@@ -49,14 +51,14 @@ export interface AdvisoryResult {
 }
 
 export async function vulnerableDependencies(root: string, config: AdvisoriesConfig, options: AdvisoryOptions = {}): Promise<AdvisoryResult> {
-    const all = lockedPackages(root, options.exclude);
+    const all = lockedPackages(root, options.exclude, options.lockfiles);
     const sent = all.filter(p => !matchesAny(p.name, config.private ?? []));
     if (sent.length === 0) return { findings: [], notes: all.length ? [] : ['OSV: no lockfile with exact versions found (package-lock.json, poetry.lock, uv.lock, requirements.txt, Cargo.lock, go.mod, composer.lock, pom.xml).'] };
     const client = new OsvClient(config.url ?? OSV_URL, options.fetch ?? fetch, options.cacheDir);
     try {
         const ids = await client.query(sent);
         const advisories = await client.advisories([...new Set(ids.flat())]);
-        const reach = options.facts ? reachabilityOf(options.facts) : undefined;
+        const reach = options.facts ? reachabilityOf(options.facts, options.lockfiles?.read) : undefined;
         const findings = sent.flatMap((p, i) => {
             const vulns = ids[i].map(id => advisories.get(id) ?? { id });
             return vulns.length ? findingsOf(p, vulns, reach?.(p, vulns.flatMap(v => v.affected ?? []))) : [];
