@@ -1438,7 +1438,11 @@ issues (2,000 characters each) or the commit messages; and a one-line summary of
 (rule, place, message). Never the repository. Files the config `exclude`s, and files that usually
 hold secrets (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `.npmrc`,
 `.pypirc`, `credentials*`, `secrets.*`), are named in the file list but their content is not sent.
-Files git does not know yet are not in the diff. The answer is cached in `.provenflow/cache` like
+In every other file, a hunk with a secret that [`hardcoded-secret`](#secrets-and-infrastructure-as-code)
+recognises, on an added, a removed or a context line, is replaced by
+`[hunk not sent: it holds a secret]`, and the secret is masked wherever else it appears in the
+diff; the file list and the comment's footer say which files lost hunks. This holds in tests and
+fixtures too, where the finding is only `info`. Files git does not know yet are not in the diff. The answer is cached in `.provenflow/cache` like
 the other LLM answers, so a re-run of the same change costs nothing. `--llm` also turns on the
 analysis' own LLM assistance (see [LLM assistance, verified](#llm-assistance-verified)).
 

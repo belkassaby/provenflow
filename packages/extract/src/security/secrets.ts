@@ -130,14 +130,24 @@ function hitFinding(file: string, hit: Hit, severity: Severity): Finding {
     });
 }
 
-/** The hardcoded secrets of one file: known token formats first, then random values assigned to secret names. */
-export function secretFindings(file: string, text: string): Finding[] {
+/** Known token formats first, then random values assigned to secret names (one hit per line). */
+function secretHits(file: string, text: string): Hit[] {
     const lineOf = lineIndex(text);
     const tokens = tokenHits(text, lineOf);
     const lines = new Set(tokens.map(h => h.line));
     const named = /(^|\/)(Dockerfile|Containerfile)[^/]*$/.test(file) ? [] : assignmentHits(file, text, lineOf).filter(h => !lines.has(h.line));
+    return [...tokens, ...named].sort((a, b) => a.line - b.line);
+}
+
+/** The hardcoded secrets of one file: known token formats first, then random values assigned to secret names. */
+export function secretFindings(file: string, text: string): Finding[] {
     const severity: Severity = isTestOrFixture(file) ? 'info' : 'error';
-    return [...tokens, ...named].sort((a, b) => a.line - b.line).map(hit => hitFinding(file, hit, severity));
+    return secretHits(file, text).map(hit => hitFinding(file, hit, severity));
+}
+
+/** The secret values `hardcoded-secret` would report in a text, tests and fixtures included: for code that must not pass them on. */
+export function secretsIn(file: string, text: string): string[] {
+    return [...new Set(secretHits(file, text).map(hit => hit.secret))];
 }
 
 const SOURCE_OR_CONFIG = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|py|java|kts?|groovy|gradle|scala|sc|c|h|cpp|cc|cxx|hpp|cs|go|rs|swift|rb|php|r|json|jsonc|ya?ml|toml|ini|cfg|conf|properties|env|xml|tf|tfvars|hcl|sh|bash|zsh|ps1|npmrc|pypirc|netrc|pem|key)$/i;

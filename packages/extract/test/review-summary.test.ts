@@ -61,6 +61,53 @@ describe('the diff sent for the summary', () => {
         expect(bounded.sent).toBe(bounded.total);
         expect(bounded.cut).toEqual([]);
     });
+
+    // Made when the test runs, so that no secret-shaped literal sits in this file.
+    const token = ['gh', 'p_', 'Zq3vK8mPx2LwR7tYb9NcD4fHj6GsA1eUoQ5i'].join('');
+    const apiKey = ['k9X', '2mQ7vL4pR8wT1zB6nY3cF5hJ0sD'].join('');
+
+    it('leaves out the hunks that hold a secret, added or removed, and masks it elsewhere', () => {
+        const diff = [
+            'diff --git a/src/client.ts b/src/client.ts',
+            '--- a/src/client.ts',
+            '+++ b/src/client.ts',
+            '@@ -1,3 +1,3 @@ export class Client {',
+            ' const base = "https://api.example.com";',
+            '-const auth = "Bearer none";',
+            `+const auth = "${token}";`,
+            ' export {};',
+            '@@ -20,2 +20,2 @@ function retry() {',
+            '-const delay = 10;',
+            '+const delay = 20;',
+            'diff --git a/src/settings.py b/src/settings.py',
+            '--- a/src/settings.py',
+            '+++ b/src/settings.py',
+            '@@ -4,3 +4,2 @@',
+            ' DEBUG = False',
+            `-API_KEY = "${apiKey}"`,
+            ' TIMEOUT = 30',
+            '@@ -40,1 +39,1 @@',
+            `-# old key: ${apiKey}`,
+            '+# key rotated',
+            ''
+        ].join('\n');
+        const bounded = boundDiff(diff);
+        expect(bounded.text).not.toContain(token);
+        expect(bounded.text).not.toContain(apiKey);
+        expect(bounded.text).toContain('@@ -1,3 +1,3 @@\n[hunk not sent: it holds a secret]');
+        expect(bounded.text).toContain('+const delay = 20;');
+        expect(bounded.text).toContain('[hunk not sent: it holds a secret]\n@@ -40,1 +39,1 @@');
+        expect(bounded.text).toContain('-# old key: [secret]');
+        expect(bounded.redacted).toEqual(['src/client.ts', 'src/settings.py']);
+        expect(bounded.withheld).toEqual([]);
+        expect(summaryPrompt(bounded, INTENT, [])).toContain('src/client.ts (hunks with a secret not sent)');
+    });
+
+    it('sends a diff without secrets as it is', () => {
+        const plain = section('src/a.ts', 3);
+        expect(boundDiff(plain).text).toBe(plain);
+        expect(boundDiff(plain).redacted).toEqual([]);
+    });
 });
 
 describe('the summary of a change', () => {

@@ -11,6 +11,7 @@ import { mayHoldSecrets, secretFindings } from './secrets.js';
 import { TERRAFORM, terraformFindings } from './terraform.js';
 import { ACTION, WORKFLOW, workflowFindings } from './workflows.js';
 
+export { secretsIn } from './secrets.js';
 export { maskSecret } from './text.js';
 
 /** Larger files are generated or data, not written by hand. */

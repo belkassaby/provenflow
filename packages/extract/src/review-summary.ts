@@ -7,7 +7,9 @@
  *
  * The prompt is bounded: the diff (cut at a stated limit, with the full list of changed files), the
  * stated intent and the findings' one-line summaries; never the repository. Files the config
- * excludes, and files that usually hold secrets, are named but their content is not sent.
+ * excludes, and files that usually hold secrets, are named but their content is not sent. In the
+ * other files, a hunk with a secret that `hardcoded-secret` recognises, on an added, removed or
+ * context line, is replaced by a note, and the secret is masked wherever else it appears.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -16,6 +18,7 @@ import { jsonIn } from './llm.js';
 import type { LlmProvider } from './llm-types.js';
 import type { Finding } from './models.js';
 import { matchesAny } from './scan.js';
+import { secretsIn } from './security/index.js';
 
 /** Characters of diff sent by default. */
 export const SUMMARY_DIFF_LIMIT = 40_000;
@@ -47,6 +50,8 @@ export interface BoundedDiff {
     files: string[];
     /** Changed files whose content was not sent (config `exclude`, secrets). */
     withheld: string[];
+    /** Changed files sent without their hunks that hold a secret. */
+    redacted: string[];
     /** Changed files whose content was cut or left out at the limit. */
     cut: string[];
     /** Characters of diff (of the files that may be sent), and how many were sent. */
@@ -70,7 +75,7 @@ export interface ChangeSummary {
     };
     /** Findings of the review (only those it was given) and the change each belongs to. */
     related: Array<{ finding: Finding; change: string }>;
-    diff: Pick<BoundedDiff, 'files' | 'withheld' | 'cut' | 'total' | 'sent' | 'limit'>;
+    diff: Pick<BoundedDiff, 'files' | 'withheld' | 'redacted' | 'cut' | 'total' | 'sent' | 'limit'>;
 }
 
 // ------------------------------------------------------------------- the diff
@@ -93,11 +98,40 @@ function fileSections(diff: string): Array<{ file: string; text: string }> {
     return sections;
 }
 
-/** The diff cut to `limit` characters; withheld files (globs in `exclude` and secrets) are named only. */
+const HUNK_WITHHELD = '[hunk not sent: it holds a secret]';
+
+/** A hunk's old and new sides, its lines without their -, + or space prefix, and the function heading git puts after its range. */
+function hunkTexts(hunk: string): { range: string; texts: string[] } {
+    const [first, ...lines] = hunk.split('\n');
+    const range = /^@@ [^@]* @@/.exec(first)?.[0] ?? '@@';
+    const side = (keep: string) => lines.filter(l => l[0] === ' ' || l[0] === keep).map(l => l.slice(1)).join('\n');
+    return { range, texts: [side('-'), side('+'), first.slice(range.length)] };
+}
+
+/** A file's section with each hunk that holds a secret (added, removed or context) replaced by a note, and those secrets masked elsewhere. */
+function withoutSecrets(section: { file: string; text: string }): { file: string; text: string; redacted: boolean } {
+    const [header, ...hunks] = section.text.split(/^(?=@@ )/m);
+    const found = new Set<string>();
+    const kept = hunks.map(hunk => {
+        const { range, texts } = hunkTexts(hunk);
+        const secrets = texts.flatMap(text => secretsIn(section.file, text));
+        secrets.forEach(secret => found.add(secret));
+        return secrets.length ? `${range}\n${HUNK_WITHHELD}\n` : hunk;
+    });
+    if (!found.size) return { ...section, redacted: false };
+    let text = header + kept.join('');
+    for (const secret of found) text = text.split(secret).join('[secret]');
+    return { file: section.file, text, redacted: true };
+}
+
+/**
+ * The diff cut to `limit` characters; withheld files (globs in `exclude` and secrets) are named only,
+ * and hunks with a secret are left out of the others.
+ */
 export function boundDiff(diff: string, limit = SUMMARY_DIFF_LIMIT, exclude: string[] = []): BoundedDiff {
     const sections = fileSections(diff);
     const hidden = (file: string) => matchesAny(file, [...exclude, ...SECRET_FILES]);
-    const allowed = sections.filter(s => !hidden(s.file));
+    const allowed = sections.filter(s => !hidden(s.file)).map(withoutSecrets);
     const total = allowed.reduce((n, s) => n + s.text.length, 0);
     let text = '';
     const cut: string[] = [];
@@ -109,7 +143,8 @@ export function boundDiff(diff: string, limit = SUMMARY_DIFF_LIMIT, exclude: str
             cut.push(s.file);
         }
     }
-    return { text, files: sections.map(s => s.file), withheld: sections.filter(s => hidden(s.file)).map(s => s.file), cut, total, sent: Math.min(total, text.length), limit };
+    const withheld = sections.filter(s => hidden(s.file)).map(s => s.file);
+    return { text, files: sections.map(s => s.file), withheld, redacted: allowed.filter(s => s.redacted).map(s => s.file), cut, total, sent: Math.min(total, text.length), limit };
 }
 
 // ------------------------------------------------------------- stated intent
@@ -159,6 +194,13 @@ const SYSTEM = [
     'Only state what the diff shows. Do not judge the quality of the code and do not report problems: the review\'s findings come from analysis, and you may only refer to the findings you are given, by their id.'
 ].join(' ');
 
+/** What the prompt says of a changed file whose content was not all sent. */
+function fileNote(diff: BoundedDiff, file: string): string {
+    if (diff.withheld.includes(file)) return ' (content not sent)';
+    const notes = [diff.redacted.includes(file) ? 'hunks with a secret not sent' : '', diff.cut.includes(file) ? 'cut at the limit' : ''].filter(Boolean);
+    return notes.length ? ` (${notes.join('; ')})` : '';
+}
+
 /** The prompt: the stated intent, the findings' summaries, the file list and the (bounded) diff. */
 export function summaryPrompt(diff: BoundedDiff, intent: ChangeIntent, findings: Finding[]): string {
     const listed = findings.slice(0, MAX_FINDINGS);
@@ -169,7 +211,7 @@ export function summaryPrompt(diff: BoundedDiff, intent: ChangeIntent, findings:
     return [
         stated,
         listed.length ? `Findings of the review (id, severity, rule, place, message):\n${listed.map((f, i) => `F${i + 1} ${f.severity} ${f.rule} ${f.loc ? formatLocation(f.loc) : ''}: ${f.message.slice(0, 200)}`).join('\n')}` : 'Findings of the review: none.',
-        `Changed files (${diff.files.length}):\n${diff.files.map(f => `${f}${diff.withheld.includes(f) ? ' (content not sent)' : diff.cut.includes(f) ? ' (cut at the limit)' : ''}`).join('\n')}`,
+        `Changed files (${diff.files.length}):\n${diff.files.map(f => `${f}${fileNote(diff, f)}`).join('\n')}`,
         `Diff (${diff.sent} of ${diff.total} characters${diff.sent < diff.total ? `: cut at the limit of ${diff.limit}, so say nothing about the files cut` : ''}):\n${diff.text}`,
         '1. Say what the change does, grouped by area (a module, a feature, tests, docs, build), in at most 5 areas of at most 4 short bullets each.',
         '2. Compare it with the stated intent: "matches", "partly" or "differs" ("no stated intent" when there is none); list the changes the intent does not mention, and the stated goals the diff does not touch.',
@@ -191,7 +233,7 @@ export async function summarizeChange(provider: LlmProvider, diff: BoundedDiff, 
             const finding = /^F(\d+)$/.exec(String(r?.id ?? '').trim()) ? listed[Number(String(r.id).trim().slice(1)) - 1] : undefined;
             return finding && typeof r.change === 'string' ? [{ finding, change: clean(r.change) }] : [];
         }),
-        diff: { files: diff.files, withheld: diff.withheld, cut: diff.cut, total: diff.total, sent: diff.sent, limit: diff.limit }
+        diff: { files: diff.files, withheld: diff.withheld, redacted: diff.redacted, cut: diff.cut, total: diff.total, sent: diff.sent, limit: diff.limit }
     };
 }
 
@@ -240,7 +282,7 @@ export function changeSummaryMarkdown(s: ChangeSummary): string {
         '',
         `#### Summary (written by an LLM; not a finding)`,
         '',
-        `<sub>By ${clean(s.model)}, from ${sent} of ${s.diff.files.length} changed file(s)${s.diff.withheld.length ? `, ${s.diff.withheld.length} withheld` : ''}, the description and the findings' summaries. It adds no finding and does not change the result of the check.</sub>`,
+        `<sub>By ${clean(s.model)}, from ${sent} of ${s.diff.files.length} changed file(s)${s.diff.withheld.length ? `, ${s.diff.withheld.length} withheld` : ''}${s.diff.redacted.length ? `, ${s.diff.redacted.length} without the hunks that hold a secret` : ''}, the description and the findings' summaries. It adds no finding and does not change the result of the check.</sub>`,
         '',
         ...s.areas.flatMap(a => [`**${a.area}**`, ...a.changes.map(c => `- ${c}`), '']),
         ...intentLines,
