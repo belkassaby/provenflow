@@ -142,7 +142,7 @@ The variables take precedence over the file.
 | `PROVENFLOW_OIDC_CLIENT_SECRET` | `auth.clientSecret` | none: public client | sent with client_secret_basic, or client_secret_post when the provider supports only that |
 | `PROVENFLOW_OIDC_REDIRECT_URL` | `auth.redirectUrl` | required | this server's public address followed by `/auth/callback`, as registered with the provider |
 | `PROVENFLOW_OIDC_SCOPES` | `auth.scopes` | `openid email profile` | scopes asked for (space- or comma-separated) |
-| `PROVENFLOW_OIDC_ALLOWED_DOMAINS` | `auth.allowedDomains` | any | email domains allowed in; the email must not be marked unverified |
+| `PROVENFLOW_OIDC_ALLOWED_DOMAINS` | `auth.allowedDomains` | any | email domains allowed in; the provider must send `email_verified: true` for the address (otherwise use group or role mapping) |
 | `PROVENFLOW_OIDC_ROLE_CLAIM` | `auth.roleClaim` | `groups` | the claim the roles come from |
 | `PROVENFLOW_ROLE_ADMIN`, `_EDITOR`, `_VIEWER` | `auth.roles.admin`, `.editor`, `.viewer` | none | claim values (group ids or names, app roles) that give each role |
 | `PROVENFLOW_DEFAULT_ROLE` | `auth.defaultRole` | `viewer` | the role of signed-in users with none of those values; `none` refuses them |
@@ -189,7 +189,9 @@ Register a web application with the redirect URI `https://<server>/auth/callback
 
 - **Microsoft Entra ID.** Issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`. For groups,
   add the groups claim to the ID token (Token configuration → Add groups claim) and map group object
-  ids; or define app roles and set `roleClaim` to `roles`.
+  ids; or define app roles and set `roleClaim` to `roles`. Its ID tokens carry no `email_verified`,
+  so `allowedDomains` admits no one: the tenant in the issuer already limits who signs in, and roles
+  decide what they can do (set `defaultRole` to `none` to keep out users with no mapped group).
 - **Okta.** Issuer `https://<org>.okta.com` (or a custom authorization server,
   `https://<org>.okta.com/oauth2/default`). Add a `groups` claim to the ID token with a filter, and
   ask for the `groups` scope if the claim needs it (`PROVENFLOW_OIDC_SCOPES="openid email profile groups"`).

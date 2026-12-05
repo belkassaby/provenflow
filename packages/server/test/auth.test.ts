@@ -115,7 +115,7 @@ describe('team server: OpenID Connect sign-in and roles', () => {
         const flow = cookieValue(login, 'pflow_signin')!;
         const authorize = new URL(login.headers.get('location')!);
         const now = Math.floor(Date.now() / 1000);
-        const base = { iss: idp.issuer, aud: CLIENT_ID, sub: 'u1', email: 'ada@example.com', name: 'Ada', iat: now, exp: now + 600, nonce: authorize.searchParams.get('nonce')! };
+        const base = { iss: idp.issuer, aud: CLIENT_ID, sub: 'u1', email: 'ada@example.com', email_verified: true, name: 'Ada', iat: now, exp: now + 600, nonce: authorize.searchParams.get('nonce')! };
         const code = idp.issue({ claims: { ...base, ...claims }, challenge: authorize.searchParams.get('code_challenge')!, ...grant });
         const callback = await fetch(`${url}/auth/callback?code=${encodeURIComponent(code)}&state=${authorize.searchParams.get('state')}`, { headers: { cookie: flow }, redirect: 'manual' });
         return { login, authorize, callback, session: cookieValue(callback, 'pflow_session') };
@@ -174,6 +174,10 @@ describe('team server: OpenID Connect sign-in and roles', () => {
         expect(res.status).toBe(400);
         expect((await signIn({ email: 'eve@elsewhere.org' })).callback.status).toBe(403);
         expect((await signIn({ email_verified: false })).callback.status).toBe(403);
+        // A domain admits only addresses the provider verified: a missing claim is not enough.
+        expect((await signIn({ email_verified: undefined })).callback.status).toBe(403);
+        expect((await signIn({ email_verified: 'true' })).callback.status).toBe(403);
+        expect((await signIn({ email_verified: true })).callback.status).toBe(302);
     });
 
     it('maps roles from the groups claim, with the default role for others', async () => {

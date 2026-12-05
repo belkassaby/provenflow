@@ -120,12 +120,16 @@ export async function verifyIdToken(provider: Provider, config: AuthConfig, idTo
     return payload;
 }
 
-/** Refuses an email outside the allowed domains (or not verified by the provider). */
+/**
+ * Refuses an email outside the allowed domains, or one the provider does not say it verified: a signed
+ * `email` only says what the account claims, `email_verified: true` that its owner controls the address.
+ */
 export function checkDomain(claims: JWTPayload, allowedDomains: string[]): void {
     if (allowedDomains.length === 0) return;
     const email = typeof claims['email'] === 'string' ? claims['email'].toLowerCase() : '';
     const domain = email.slice(email.lastIndexOf('@') + 1);
-    if (!email.includes('@') || claims['email_verified'] === false || !allowedDomains.includes(domain)) throw new HttpError(403, `${email || 'This account'} is not in an allowed domain.`);
+    if (!email.includes('@') || !allowedDomains.includes(domain)) throw new HttpError(403, `${email || 'This account'} is not in an allowed domain.`);
+    if (claims['email_verified'] !== true) throw new HttpError(403, `${email} is not verified by the identity provider (email_verified), so its domain does not admit it: use group or role mapping for providers that do not send email_verified.`);
 }
 
 /** Where the provider signs the user out too, coming back to `back`; undefined when it does not say. */
