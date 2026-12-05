@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findingKey } from './incremental.js';
 import type { Finding } from './models.js';
-import { commentKey, commentVersion, githubApi, type GithubApi } from './github-api.js';
+import { commentKey, commentVersion, findingKeyOfComment, githubApi, type GithubApi } from './github-api.js';
 
 export type Verdict = 'false-positive' | 'fixed' | 'declined' | 'outdated' | 'unclear';
 
@@ -66,7 +66,7 @@ export function labelsFromComments(comments: ReviewThreadComment[], pull?: numbe
     const findings = new Map<number, { key: string; version?: string }>();
     for (const c of comments) {
         const key = commentKey(c.body ?? '');
-        if (key && !c.in_reply_to_id && key.includes('|')) findings.set(c.id, { key, version: commentVersion(c.body ?? '') });
+        if (key && !c.in_reply_to_id && key.includes('|')) findings.set(c.id, { key: findingKeyOfComment(key), version: commentVersion(c.body ?? '') });
     }
     const labels = new Map<number, ReviewLabel>();
     const ordered = [...comments].sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id - b.id);
