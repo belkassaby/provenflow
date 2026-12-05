@@ -10,10 +10,13 @@ interface Thread {
     threadContext?: { filePath: string; rightFileStart: { line: number } };
 }
 
-/** An Azure DevOps pull request in memory: its threads and statuses, and every request made. */
+/** The pushes of the pull request in the fake: iteration 2 is the run's source commit, 4 a newer push. */
+const PUSHES = ['0123456', 'abcdef1234567890', 'f00ba12', 'f01ba12', '9999999'];
+
+/** An Azure DevOps pull request in memory: its iterations, threads and statuses, and every request made. */
 function fakeAzure(refuse: (path: string) => boolean = () => false) {
     const threads: Thread[] = [];
-    const statuses: { state: string; description: string; targetUrl?: string; context: { name: string } }[] = [];
+    const statuses: { state: string; description: string; targetUrl?: string; context: { name: string }; iteration: number }[] = [];
     const calls: string[] = [];
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
     const fetchImpl = (async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
@@ -46,8 +49,10 @@ function fakeAzure(refuse: (path: string) => boolean = () => false) {
             threads[Number(status[1]) - 1].status = body.status;
             return json({});
         }
-        if (method === 'POST' && path === '/statuses') {
-            statuses.push(body);
+        if (method === 'GET' && path === '/iterations') return json({ value: PUSHES.map((commitId, i) => ({ id: i + 1, sourceRefCommit: { commitId } })) });
+        const iteration = /^\/iterations\/(\d+)\/statuses$/.exec(path);
+        if (method === 'POST' && iteration) {
+            statuses.push({ ...body, iteration: Number(iteration[1]) });
             return json(body);
         }
         return json({ message: 'not found' }, 404);
@@ -95,7 +100,7 @@ describe('Azure DevOps pull requests', () => {
         expect(await publishAzureReview(target, review([leak, inj]), az.fetchImpl)).toEqual({ posted: 2, alreadyReported: 0, fixed: 0, folded: 0 });
         expect(az.threads.filter(t => t.threadContext).map(t => [t.threadContext!.filePath, t.threadContext!.rightFileStart.line])).toEqual([['/src/a.ts', 4], ['/src/a.ts', 11]]);
         expect(az.threads[0].comments[0].content).toContain('<!-- provenflow:resource-leak|Poller|src/a.ts -->');
-        expect(az.statuses[0]).toMatchObject({ state: 'failed', context: { name: 'provenflow' }, targetUrl: 'https://dev.azure.com/org/My%20Project/_build/results?buildId=7' });
+        expect(az.statuses[0]).toMatchObject({ state: 'failed', iteration: 2, context: { name: 'provenflow' }, targetUrl: 'https://dev.azure.com/org/My%20Project/_build/results?buildId=7' });
         expect(az.statuses[0].description).toContain('2 errors, 0 warnings, 0 notes on the changed lines; 2 fail the check');
         // Second run, nothing new: no thread posted, the summary edited in place.
         expect(await publishAzureReview(target, review([leak, inj]), az.fetchImpl)).toMatchObject({ posted: 0, alreadyReported: 2, fixed: 0 });
@@ -110,7 +115,8 @@ describe('Azure DevOps pull requests', () => {
         // Fixed everything: success.
         await publishAzureReview(target, review([], 'succeeded'), az.fetchImpl);
         expect(az.statuses.at(-1)).toMatchObject({ state: 'succeeded' });
-        expect(az.calls.filter(c => c === 'POST /statuses')).toHaveLength(5);
+        expect(az.statuses.map(st => st.iteration)).toEqual([2, 2, 3, 4, 2]);
+        expect(az.calls.filter(c => c.startsWith('POST /iterations/'))).toHaveLength(5);
     });
 
     it('folds the findings Azure DevOps cannot attach to a line into the summary', async () => {
@@ -124,7 +130,16 @@ describe('Azure DevOps pull requests', () => {
     it('posts an error status on its own, and turns suggestions into code blocks', async () => {
         const az = fakeAzure();
         await publishAzureStatus(azureTargetFromEnv(ENV)!, 'error', 'the analysis failed', az.fetchImpl);
-        expect(az.statuses).toEqual([expect.objectContaining({ state: 'error' })]);
+        expect(az.statuses).toEqual([expect.objectContaining({ state: 'error', iteration: 2 })]);
         expect(azureMarkdown('a\n```suggestion\nx\n```')).toBe('a\n```\nx\n```');
+    });
+
+    it('posts no status for a commit that is not one of the pull request\'s pushes', async () => {
+        const az = fakeAzure();
+        const target = { ...azureTargetFromEnv(ENV)!, commit: 'deadbeef' };
+        await expect(publishAzureReview(target, review([finding(4)]), az.fetchImpl)).rejects.toThrow(/no iteration of pull request 42 has the source commit deadbeef/);
+        await expect(publishAzureStatus({ ...target, commit: '' }, 'error', 'x', az.fetchImpl)).rejects.toThrow(/SYSTEM_PULLREQUEST_SOURCECOMMITID is not set/);
+        expect(az.statuses).toEqual([]);
+        expect(az.threads).toEqual([]);
     });
 });

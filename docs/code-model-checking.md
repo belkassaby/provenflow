@@ -1659,8 +1659,12 @@ request exists (recipes in `examples/ci/`):
 posts the review to the pull request in Azure Repos:
 - a **status** `code-review/provenflow`: `succeeded`, or `failed` when a finding fails the check
   (`--fail-on`, and the stricter policy on agent-written lines), with the counts in its description
-  and a link to the run. A branch policy (Status checks) can require it. When the review cannot be
-  posted, the status is `error`.
+  and a link to the run. A branch policy (Status checks) can require it. It is posted on the
+  pull request's **iteration** whose source commit the run analysed
+  (`SYSTEM_PULLREQUEST_SOURCECOMMITID`), not on the pull request as a whole. A slow run for an
+  older push therefore cannot stand for a newer one, and the policy can expire the status when the
+  source branch changes ("Reset status whenever there are new changes"). When no iteration has that
+  commit, no status is posted. When the review cannot be posted, the status is `error`.
 - one **comment thread** per new finding, on its line of the changed file: the same text as the
   GitHub comments, with verified changes as plain code blocks (Azure Repos has no one-click
   suggestion). Threads Azure DevOps refuses are folded into the summary.

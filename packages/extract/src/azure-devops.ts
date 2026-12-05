@@ -1,7 +1,7 @@
 /**
  * Azure DevOps pull requests: a review posted from an Azure Pipelines run, as `pflow review --azure`
- * does it. The pull request gets a status (succeeded, failed or error, with the counts and a link to
- * the run), which a branch policy can require, one comment thread per new finding on its line, and
+ * does it. The iteration analysed (the push of the run's source commit) gets a status (succeeded,
+ * failed or error, with the counts and a link to the run), which a branch policy can require, one comment thread per new finding on its line, and
  * one summary thread edited on each run. Each thread carries the finding's hidden marker, as the
  * GitHub comments do, so a later run neither repeats it nor misses that it was fixed.
  */
@@ -106,10 +106,11 @@ async function expectOk(res: Response, what: string): Promise<Response> {
 /**
  * Posts the review: threads for findings not reported before on this pull request, a reply and the
  * status "fixed" on earlier threads whose finding is gone, the summary thread (edited in place), and
- * the pull request's status.
+ * the status of the iteration that was analysed.
  */
 export async function publishAzureReview(target: AzureTarget, review: AzureReview, fetchImpl: typeof fetch = fetch): Promise<AzurePublishResult> {
     const api = azureApi(target, fetchImpl);
+    const iteration = await analysedIteration(api, target);
     const threads = ((await (await expectOk(await api.call('GET', '/threads'), 'the threads')).json()) as { value?: AzureThread[] }).value ?? [];
     const reported = reportedThreads(threads);
     const current = new Set(review.keys);
@@ -120,13 +121,32 @@ export async function publishAzureReview(target: AzureTarget, review: AzureRevie
     const refused = await postThreads(api, fresh);
     const status = `\n\n<sub>At ${short}: ${fresh.length - refused.length} new, ${review.comments.length - fresh.length} already reported, ${gone.length} no longer reported since the last review.</sub>`;
     await upsertSummary(api, threads, `${review.summary}${foldedMarkdown(refused)}${status}\n\n${marker(SUMMARY)}`);
-    await postStatus(api, target, review.state, review.description);
+    await postStatus(api, target, iteration, review.state, review.description);
     return { posted: fresh.length - refused.length, alreadyReported: review.comments.length - fresh.length, fixed: gone.length, folded: refused.length };
 }
 
 /** Posts only the status, e.g. `error` when the review itself could not run. */
 export async function publishAzureStatus(target: AzureTarget, state: AzureState, description: string, fetchImpl: typeof fetch = fetch): Promise<void> {
-    await postStatus(azureApi(target, fetchImpl), target, state, description);
+    const api = azureApi(target, fetchImpl);
+    await postStatus(api, target, await analysedIteration(api, target), state, description);
+}
+
+interface AzureIteration {
+    id: number;
+    sourceRefCommit?: { commitId?: string };
+}
+
+/**
+ * The iteration (push) of the pull request whose source commit is the one analysed. Its status is
+ * that revision's: a slower run for an older push cannot stand for a newer one, and a policy expires
+ * it when the source branch changes.
+ */
+async function analysedIteration(api: AzureApi, target: AzureTarget): Promise<number> {
+    const iterations = ((await (await expectOk(await api.call('GET', '/iterations'), 'the iterations')).json()) as { value?: AzureIteration[] }).value ?? [];
+    const commit = target.commit.toLowerCase();
+    const match = commit ? iterations.filter(i => i.sourceRefCommit?.commitId?.toLowerCase() === commit).at(-1) : undefined;
+    if (!match) throw new Error(`no iteration of pull request ${target.pull} has the source commit ${target.commit || '(none: SYSTEM_PULLREQUEST_SOURCECOMMITID is not set)'}, so no status was posted`);
+    return match.id;
 }
 
 /** ProvenFlow's finding threads of the pull request, by the key in their first comment. */
@@ -180,7 +200,7 @@ async function upsertSummary(api: AzureApi, threads: AzureThread[], content: str
     else await expectOk(await api.call('POST', '/threads', { comments: [{ parentCommentId: 0, content, commentType: 1 }], status: 'closed' }), 'the summary');
 }
 
-async function postStatus(api: AzureApi, target: AzureTarget, state: AzureState, description: string): Promise<void> {
+async function postStatus(api: AzureApi, target: AzureTarget, iteration: number, state: AzureState, description: string): Promise<void> {
     const body = { state, description: `ProvenFlow ${PROVENFLOW_VERSION}: ${description}`.slice(0, 400), context: STATUS_CONTEXT, ...(target.runUrl ? { targetUrl: target.runUrl } : {}) };
-    await expectOk(await api.call('POST', '/statuses', body), 'the pull request status');
+    await expectOk(await api.call('POST', `/iterations/${iteration}/statuses`, body), `the status of iteration ${iteration}`);
 }
