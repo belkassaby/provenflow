@@ -1617,6 +1617,13 @@ The spec leaves some points open. ProvenFlow assumes:
 - a record in a file with no `vcs` is about the files as they are in the working tree;
 - the `version` is not checked, because the spec's own example (`0.1.0`) fails its schema's pattern.
 
+Malformed input does not stop the review. A line that is not JSON, a record without a `files`
+array or whose `vcs.revision` is not a string, and a file entry, conversation or range of the wrong
+shape (a `null` entry, `conversations` or `ranges` that is not an array, a contributor that is not
+an object) are each skipped. The valid records and entries around them still count. The review's
+notes say how many were skipped and where, such as
+`.agent-trace/a.json: files[1].conversations[0]: not a conversation with a ranges array`.
+
 Storage is up to each tool, so records written elsewhere need a step that copies them to
 `.agent-trace/` or adds them as notes. `content_hash` is not used.
 

@@ -145,6 +145,8 @@ function withBaseline(run: ReviewRun, root: string, file: string | undefined): v
 
 function withAgents(run: ReviewRun, root: string, base: string, changed: ChangedLines): void {
     run.agents = agentLines(root, base, changed, run.config.agents);
+    const skipped = run.agents.skipped ?? [];
+    if (skipped.length) run.notes.push(`Agent Trace: ${skipped.length} malformed entr${skipped.length === 1 ? 'y' : 'ies'} skipped (${skipped.slice(0, 3).join('; ')}${skipped.length > 3 ? '; …' : ''}).`);
     if (!run.agents.commits.length) return;
     const lines = [...run.agents.lines.values()].reduce((n, s) => n + s.size, 0);
     const policy = run.config.agents ?? {};

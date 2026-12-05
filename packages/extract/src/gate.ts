@@ -160,6 +160,8 @@ export interface AgentLines {
     lines: ChangedLines;
     /** How many of those lines Agent Trace records attribute to an AI. */
     traced?: number;
+    /** Malformed Agent Trace input that was skipped, where and why. */
+    skipped?: string[];
 }
 
 /** Whether a commit's author or co-authors are coding agents. */
@@ -170,9 +172,11 @@ export function isAgentCommit(author: string, message: string, extra: RegExp[] =
 
 export function agentLines(root: string, base: string, changed: ChangedLines, policy: AgentPolicyConfig = {}): AgentLines {
     const commits = agentCommits(root, base, (policy.authors ?? []).map(a => new RegExp(a, 'i')));
-    const traces = traceIndex(readTraceRecords(root, base, policy.traces));
+    const diagnostics: string[] = [];
+    const traces = traceIndex(readTraceRecords(root, base, policy.traces, diagnostics));
+    const skipped = diagnostics.length ? { skipped: diagnostics } : {};
     const lines: ChangedLines = new Map();
-    if (commits.size === 0 && traces.byRevision.size === 0) return { commits: [], lines };
+    if (commits.size === 0 && traces.byRevision.size === 0) return { commits: [], lines, ...skipped };
     const tracedCommits = new Set<string>();
     let traced = 0;
     for (const [file, set] of changed) {
@@ -185,7 +189,7 @@ export function agentLines(root: string, base: string, changed: ChangedLines, po
         });
         if (mine.length) lines.set(file, new Set(mine.sort((a, b) => a - b)));
     }
-    return { commits: [...new Set([...commits, ...tracedCommits])], lines, ...(traced ? { traced } : {}) };
+    return { commits: [...new Set([...commits, ...tracedCommits])], lines, ...(traced ? { traced } : {}), ...skipped };
 }
 
 /** Whether a changed line is an agent's: by its commit, or by an Agent Trace record. */

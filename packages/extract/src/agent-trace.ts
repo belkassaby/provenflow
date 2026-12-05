@@ -20,10 +20,14 @@
  * edited) count as agent-written, `human` and `unknown` do not; a range's contributor overrides its
  * conversation's; a record without a revision in a file is about the working tree as it is; the
  * version is not checked (the spec's own example, "0.1.0", fails its schema's pattern).
+ *
+ * Malformed input is skipped, not fatal: a line that is not JSON, a record without `files` or with
+ * a revision that is not a string, and a file entry, conversation or range of the wrong shape are
+ * each left out with a diagnostic, and the valid records and entries around them are still used.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 export const AGENT_TRACE_DIR = '.agent-trace';
 export const AGENT_TRACE_NOTES = 'refs/notes/agent-trace';
@@ -63,49 +67,121 @@ export interface LineOrigin {
 
 const AI_TYPES = new Set<ContributorType>(['ai', 'mixed']);
 
-/** Every record of the project's files and of the notes on the commits since `base`. */
-export function readTraceRecords(root: string, base: string | undefined, sources: string[] = [AGENT_TRACE_DIR]): TraceRecord[] {
-    const fromFiles = sources.flatMap(source => recordsUnder(join(root, source)));
-    return base ? [...fromFiles, ...noteRecords(root, base)] : fromFiles;
+/** Every record of the project's files and of the notes on the commits since `base`; what was skipped goes to `diagnostics`. */
+export function readTraceRecords(root: string, base: string | undefined, sources: string[] = [AGENT_TRACE_DIR], diagnostics?: string[]): TraceRecord[] {
+    const fromFiles = sources.flatMap(source => recordsUnder(root, join(root, source), diagnostics));
+    return base ? [...fromFiles, ...noteRecords(root, base, diagnostics)] : fromFiles;
 }
 
-function recordsUnder(path: string): TraceRecord[] {
+function recordsUnder(root: string, path: string, diagnostics?: string[]): TraceRecord[] {
     if (!existsSync(path)) return [];
-    if (!statSync(path).isDirectory()) return /\.jsonl?$/.test(path) ? parseRecords(readFileSync(path, 'utf8')) : [];
+    if (!statSync(path).isDirectory()) return /\.jsonl?$/.test(path) ? parseRecords(readFileSync(path, 'utf8'), relative(root, path) || path, diagnostics) : [];
     return readdirSync(path)
         .sort()
-        .flatMap(name => recordsUnder(join(path, name)));
+        .flatMap(name => recordsUnder(root, join(path, name), diagnostics));
 }
 
-/** Records in a text: one JSON value (a record or an array of them), or JSON Lines. Unreadable lines are skipped. */
-export function parseRecords(text: string): TraceRecord[] {
-    const values = (() => {
-        try {
-            return [JSON.parse(text) as unknown];
-        } catch {
-            return text.split('\n').flatMap(line => parseLine(line));
-        }
-    })();
-    return values.flat().filter((v): v is TraceRecord => typeof v === 'object' && v !== null && Array.isArray((v as TraceRecord).files));
+/**
+ * Records in a text: one JSON value (a record or an array of them), or JSON Lines. Lines that are not
+ * JSON, and records or parts of records of the wrong shape, are skipped and named in `diagnostics`.
+ */
+export function parseRecords(text: string, where = 'Agent Trace input', diagnostics?: string[]): TraceRecord[] {
+    return jsonValues(text, where, diagnostics).flatMap(({ value, at }) => {
+        const record = validRecord(value, at, diagnostics);
+        return record ? [record] : [];
+    });
 }
 
-function parseLine(line: string): unknown[] {
-    if (!line.trim()) return [];
+interface Located {
+    value: unknown;
+    at: string;
+}
+
+function jsonValues(text: string, where: string, diagnostics?: string[]): Located[] {
     try {
-        return [JSON.parse(line) as unknown];
+        return spread(JSON.parse(text) as unknown, where);
     } catch {
+        return text.split('\n').flatMap((line, i) => (line.trim() ? jsonLine(line, `${where}, line ${i + 1}`, diagnostics) : []));
+    }
+}
+
+function jsonLine(line: string, at: string, diagnostics?: string[]): Located[] {
+    try {
+        return spread(JSON.parse(line) as unknown, at);
+    } catch {
+        diagnostics?.push(`${at}: not JSON`);
         return [];
     }
 }
 
+/** A value, or the items of an array of records, each with where it is. */
+function spread(value: unknown, at: string): Located[] {
+    return Array.isArray(value) ? value.map((item, i) => ({ value: item, at: `${at}, record ${i + 1}` })) : [{ value, at }];
+}
+
+type Fields = Record<string, unknown>;
+const isObject = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Absent, or an object whose `type`, when given, is a string. */
+const isContributor = (value: unknown) => value === undefined || (isObject(value) && (value['type'] === undefined || typeof value['type'] === 'string'));
+
+/** Keeps the items `valid` accepts; each one it rejects is named in `diagnostics`. */
+function validItems<T>(items: unknown[], at: string, valid: (item: unknown, at: string, diagnostics?: string[]) => T | string, diagnostics?: string[]): T[] {
+    return items.flatMap((item, i) => {
+        const result = valid(item, `${at}[${i}]`, diagnostics);
+        if (typeof result !== 'string') return [result];
+        diagnostics?.push(`${at}[${i}]: ${result}, skipped`);
+        return [];
+    });
+}
+
+/** Why a value is not a record, if it is not: without a files array, or a revision that is not a string, it cannot be placed. */
+function recordProblem(value: unknown): string | undefined {
+    if (!isObject(value)) return 'not an object';
+    if (!Array.isArray(value['files'])) return 'no files array';
+    const vcs = value['vcs'];
+    if (vcs === undefined) return undefined;
+    if (!isObject(vcs)) return 'vcs is not an object';
+    return vcs['revision'] === undefined || typeof vcs['revision'] === 'string' ? undefined : 'vcs.revision is not a string';
+}
+
+/** A record with only its well-formed file entries, conversations and ranges; undefined (with a diagnostic) when it is not a record. */
+function validRecord(value: unknown, at: string, diagnostics?: string[]): TraceRecord | undefined {
+    const problem = recordProblem(value);
+    if (problem || !isObject(value)) {
+        diagnostics?.push(`${at}: ${problem ?? 'not an object'}, record skipped`);
+        return undefined;
+    }
+    return { ...(value as TraceRecord), files: validItems(value['files'] as unknown[], `${at}: files`, validFile, diagnostics) };
+}
+
+type TraceFile = NonNullable<TraceRecord['files']>[number];
+type TraceConversation = NonNullable<TraceFile['conversations']>[number];
+
+function validFile(file: unknown, at: string, diagnostics?: string[]): TraceFile | string {
+    if (!isObject(file) || typeof file['path'] !== 'string' || !file['path']) return 'not a file entry with a path';
+    if (!Array.isArray(file['conversations'])) return 'no conversations array';
+    return { path: file['path'], conversations: validItems(file['conversations'], `${at}.conversations`, validConversation, diagnostics) };
+}
+
+function validConversation(conversation: unknown, at: string, diagnostics?: string[]): TraceConversation | string {
+    if (!isObject(conversation) || !Array.isArray(conversation['ranges'])) return 'not a conversation with a ranges array';
+    if (!isContributor(conversation['contributor'])) return 'contributor is not an object with a type';
+    return { contributor: conversation['contributor'] as TraceContributor | undefined, ranges: validItems(conversation['ranges'], `${at}.ranges`, validRange, diagnostics) };
+}
+
+function validRange(range: unknown): TraceRange | string {
+    if (!isObject(range) || !isContributor(range['contributor'])) return 'not a range';
+    return range as TraceRange;
+}
+
 /** The records in the notes of the commits since `base`, each about its commit unless it names a revision. */
-function noteRecords(root: string, base: string): TraceRecord[] {
+function noteRecords(root: string, base: string, diagnostics?: string[]): TraceRecord[] {
     const log = spawnSync('git', ['log', `--notes=${AGENT_TRACE_NOTES}`, '--format=%H%x1f%N%x1e', `${base}..HEAD`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     if (log.status !== 0) return [];
     return log.stdout.split('\x1e').flatMap(entry => {
         const [sha, note] = entry.trim().split('\x1f');
         if (!sha || !note?.trim()) return [];
-        return parseRecords(note).map(r => (r.vcs?.revision ? r : { ...r, vcs: { type: 'git', revision: sha } }));
+        return parseRecords(note, `the ${AGENT_TRACE_NOTES} note on ${sha.slice(0, 7)}`, diagnostics).map(r => (r.vcs?.revision ? r : { ...r, vcs: { type: 'git', revision: sha } }));
     });
 }
 
