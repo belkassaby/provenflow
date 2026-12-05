@@ -105,16 +105,21 @@ function distinct(locs: Location[]): Location[] {
     return locs.filter(l => !seen.has(`${l.file}:${l.line}`) && !!seen.add(`${l.file}:${l.line}`));
 }
 
-/** Semgrep and CodeQL findings of the same kind as a taint finding on the same line, left out. */
-export function withoutTaintDuplicates(toolFindings: Finding[], taint: Finding[]): Finding[] {
-    if (taint.length === 0) return toolFindings;
+/**
+ * The findings without the Semgrep and CodeQL findings of the same kind as a taint finding on the
+ * same line. Run on the findings left after `ignore` and the selection: a taint finding that is
+ * ignored or not selected does not hide another tool's finding.
+ */
+export function withoutTaintDuplicates(findings: Finding[]): Finding[] {
+    const taint = findings.filter(f => f.rule.startsWith('taint-'));
+    if (taint.length === 0) return findings;
     const atLine = new Map<string, TaintKind[]>();
     for (const f of taint) {
         if (!f.loc) continue;
         const key = `${f.loc.file}:${f.loc.line}`;
         atLine.set(key, [...(atLine.get(key) ?? []), f.rule.slice('taint-'.length) as TaintKind]);
     }
-    return toolFindings.filter(f => {
+    return findings.filter(f => {
         if ((f.source !== 'semgrep' && f.source !== 'codeql') || !f.loc) return true;
         const kinds = atLine.get(`${f.loc.file}:${f.loc.line}`) ?? [];
         return !kinds.some(kind => KINDS[kind].tools.test(f.rule));

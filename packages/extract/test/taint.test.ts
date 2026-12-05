@@ -130,7 +130,17 @@ describe('taint findings in the pipeline', () => {
     it('leaves out a Semgrep or CodeQL finding of the same kind on the same line', () => {
         const taint = result.findings.filter(f => f.rule === 'taint-command-injection' && f.loc?.line === 17);
         const tool = (rule: string, line: number, source: Finding['source'] = 'semgrep'): Finding => ({ rule, category: 'security', severity: 'error', subject: rule, message: '', fix: '', loc: { file: 'src/server.ts', line }, source });
-        const kept = withoutTaintDuplicates([tool('semgrep:js-command-injection', 17), tool('codeql:js/command-line-injection', 17, 'codeql'), tool('semgrep:js-hardcoded-secret', 17), tool('semgrep:js-command-injection', 18)], taint);
-        expect(kept.map(f => `${f.rule}:${f.loc!.line}`)).toEqual(['semgrep:js-hardcoded-secret:17', 'semgrep:js-command-injection:18']);
+        const tools = [tool('semgrep:js-command-injection', 17), tool('codeql:js/command-line-injection', 17, 'codeql'), tool('semgrep:js-hardcoded-secret', 17), tool('semgrep:js-command-injection', 18)];
+        const kept = withoutTaintDuplicates([...taint, ...tools]);
+        expect(kept.filter(f => f.source !== 'analysis').map(f => `${f.rule}:${f.loc!.line}`)).toEqual(['semgrep:js-hardcoded-secret:17', 'semgrep:js-command-injection:18']);
+        expect(kept.filter(f => f.rule.startsWith('taint-'))).toEqual(taint);
+    });
+
+    it('keeps the Semgrep and CodeQL findings when the taint finding on their line is ignored', async () => {
+        // The tools' findings are deduplicated against the taint findings left after ignore and selection.
+        const ignored = await extractProject(dir, { config: { hotspots: false, ignore: [{ rule: 'taint-command-injection', reason: 'reviewed' }] }, analyzers: false, confirm: false, buildChecks: false });
+        expect(ignored.findings.filter(f => f.rule === 'taint-command-injection')).toEqual([]);
+        const codeql: Finding = { rule: 'codeql:js/command-line-injection', category: 'security', severity: 'error', subject: 'exec', message: '', fix: '', loc: { file: 'src/server.ts', line: 17 }, source: 'codeql' };
+        expect(withoutTaintDuplicates([...ignored.findings, codeql])).toContain(codeql);
     });
 });

@@ -411,7 +411,8 @@ src/server.ts:17: error [taint-command-injection] Untrusted data from `req.query
 
 When Semgrep or CodeQL report the same kind of problem on the same line (`semgrep:js-command-injection`,
 `codeql:py/sql-injection`...), their finding is left out: the taint finding carries the whole path.
-Their findings on other lines, and of other kinds, stay.
+Their findings on other lines, and of other kinds, stay. So do theirs when the taint finding is
+ignored (`ignore`) or not selected (`checks`): only a taint finding that is reported hides theirs.
 
 `"security": { "taint": false }` turns the analysis off. Limits: data does not flow across files (a
 handler in one module calling a helper in another is not followed), nor through fields set in one

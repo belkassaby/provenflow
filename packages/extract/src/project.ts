@@ -156,10 +156,10 @@ export async function extractProject(folder: string, options: ExtractOptions = {
         ...securityPhase(run),
         ...verification.findings,
         ...taint,
-        ...withoutTaintDuplicates(tools.findings, taint),
+        ...tools.findings,
         ...drift.findings
     ]);
-    findings = selectFindings(applyIgnores(gradePatternFindings(findings, instances), config), config).sort(bySeverity);
+    findings = withoutTaintDuplicates(selectFindings(applyIgnores(gradePatternFindings(findings, instances), config), config)).sort(bySeverity);
     const fixes = await fixesPhase(run, findings, { facts, models, verification, tools, llm, record });
     findings = await confirmPhase(run, fixes.findings, models, facts);
 
