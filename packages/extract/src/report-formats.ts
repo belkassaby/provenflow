@@ -37,11 +37,12 @@ const RULE_DOCS: Record<string, string> = {
     'malicious-dependency': '#dependency-risks-osv-licences',
     'dependency-licence': '#dependency-risks-osv-licences',
     'dependency-licence-unknown': '#dependency-risks-osv-licences',
-    'hardcoded-secret': '#hardcoded-secrets'
+    'hardcoded-secret': '#secrets-and-infrastructure-as-code'
 };
 
 function docsOf(f: Finding): string {
-    return `${DOCS}${RULE_DOCS[f.rule] ?? CATEGORY_DOCS[f.category]}`;
+    const anchor = f.rule.startsWith('iac-') ? '#secrets-and-infrastructure-as-code' : RULE_DOCS[f.rule];
+    return `${DOCS}${anchor ?? CATEGORY_DOCS[f.category]}`;
 }
 
 /** A finding's identity across runs (rule, subject, file: no line), hashed. */

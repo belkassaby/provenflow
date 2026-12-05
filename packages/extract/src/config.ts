@@ -216,10 +216,12 @@ export interface HotspotsConfig {
     coupling?: boolean | CouplingConfig;
 }
 
-/** ProvenFlow's own security checks, which need no external tool (on by default). */
+/** ProvenFlow's own security checks, which need no external tool (both on by default). */
 export interface SecurityConfig {
     /** Hardcoded secrets (known token formats, random values assigned to secret names) in source and configuration files. */
     secrets?: boolean;
+    /** Infrastructure as code: Dockerfiles, GitHub Actions workflows and composite actions, Terraform. */
+    iac?: boolean;
 }
 
 export interface ProvenflowConfig {
@@ -264,7 +266,7 @@ export interface ProvenflowConfig {
     checks?: ChecksConfig;
     /** Standards per language (typescript, python, java, kotlin, groovy, scala, c, cpp, c_sharp, go, rust, swift, ruby, php, r). */
     languages?: Partial<Record<Language, LanguageConfig>>;
-    /** ProvenFlow's own security checks: `secrets` (on by default; `false` turns it off). */
+    /** ProvenFlow's own security checks: `secrets` and `iac` (both on by default; `false` turns one off). */
     security?: SecurityConfig;
 }
 

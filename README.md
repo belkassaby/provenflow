@@ -15,7 +15,8 @@ AI-generated code base, or a pull request:
 - it extracts the code's state machines, resource lifecycles, design-pattern contracts and layer
   dependencies, in TypeScript/JavaScript (with Angular templates), Python, Java, Kotlin, Groovy,
   Scala, C, C++, C#, Go, Rust, Swift, Ruby, PHP and R, and checks them with nuXmv;
-- it looks for hardcoded secrets itself (masked in every output), with no tool to install;
+- it looks for hardcoded secrets (masked in every output) and insecure infrastructure as code
+  (Dockerfiles, GitHub Actions workflows, Terraform) itself, with no tool to install;
 - it runs the analysers that are installed alongside: Semgrep (security and dataflow), Infer (heap),
   ESBMC/CBMC and Kani (memory safety, proved per function);
 - each finding comes with the code path that shows it (confirmed by replaying it on the real code
@@ -419,11 +420,15 @@ other languages use [tree-sitter](https://tree-sitter.github.io) grammars compil
   deep imports that bypass a facade, and file cycles. For the declared style of each layer
   (functional or object-oriented): mutated arguments, hidden global state, god classes, deep
   inheritance.
-- **Hardcoded secrets,** with no tool to install: tokens of known formats (AWS, GitHub, GitLab,
-  Slack, Stripe, Google, Anthropic, OpenAI, npm, PEM private keys, signed JWTs, connection strings
-  with a password) and random values assigned to names such as `password` or `apiKey`, shown
-  masked (`ghp_********`) everywhere. See
-  [Hardcoded secrets](docs/code-model-checking.md#hardcoded-secrets).
+- **Secrets and infrastructure as code,** with no tool to install: tokens of known formats (AWS,
+  GitHub, GitLab, Slack, Stripe, Google, Anthropic, OpenAI, npm, PEM private keys, signed JWTs,
+  connection strings with a password) and random values assigned to names such as `password` or
+  `apiKey`, shown masked (`ghp_********`) everywhere; Dockerfiles that run as root, use `:latest`,
+  `ADD` URLs, pipe `curl` into a shell or pass secrets in `ENV`/`ARG`; GitHub Actions that are not
+  pinned to a SHA, check out pull requests under `pull_request_target`, have `write-all` or no
+  permissions, or expand `${{ github.event.issue.title }}` and the like into scripts; Terraform with
+  public buckets, SSH/RDP open to the internet, or unencrypted storage. See
+  [Secrets and infrastructure as code](docs/code-model-checking.md#secrets-and-infrastructure-as-code).
 - **Security, heap and memory safety,** from the analysers it drives when they are installed:
   [Semgrep](https://semgrep.dev) with bundled taint rules (injection, path traversal, SSRF, XSS,
   unsafe deserialisation, disabled TLS, secrets), [Infer](https://fbinfer.com) (null dereferences

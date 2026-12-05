@@ -13,7 +13,7 @@ export function listSourceFiles(root: string, include: string[] = [], exclude: s
     return (gitFiles(root) ?? walk(root)).filter(isSource).sort();
 }
 
-/** Every file of the project, of any kind (source and configuration), and `extra` files, less the excluded ones. */
+/** Every file of the project, of any kind (configuration, Dockerfiles, workflows), and `extra` files, less the excluded ones. */
 export function listProjectFiles(root: string, exclude: string[] = [], extra: string[] = []): string[] {
     const excluded = [...DEFAULT_EXCLUDE, ...exclude].map(globToRegExp);
     return [...new Set([...(gitFiles(root) ?? walk(root)), ...extra])].filter(f => !excluded.some(re => re.test(f))).sort();

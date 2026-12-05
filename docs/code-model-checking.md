@@ -353,7 +353,8 @@ When the config declares a layer's style, these rules apply:
 ### Security, heap and memory safety: the analysers ProvenFlow drives
 
 ProvenFlow does not re-implement dataflow, heap or bounded model checking of code (its own
-check of [hardcoded secrets](#hardcoded-secrets) needs no tool). It runs the established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
+checks of [secrets and infrastructure as code](#secrets-and-infrastructure-as-code) need no
+tool). It runs the established tools when they are installed (found on `PATH`, or with `SEMGREP_PATH`, `INFER_PATH`,
 `ESBMC_PATH`, `CBMC_PATH`, `CODEQL_PATH`), and their findings go into the same report, review,
 fix and CI loop. Without them, a note says what installing each would add.
 
@@ -459,12 +460,13 @@ to 60 by default, 30 s each at most, four at a time); raise `unwind` for deeper 
 `maxFunctions` to go faster. CodeQL builds a database of the project first: minutes, which is
 why it is off by default.
 
-### Hardcoded secrets
+### Secrets and infrastructure as code
 
-This security check is ProvenFlow's own: it runs in every analysis, with no tool to install, on
-every file of the project that git lists (source files, and also configuration; `exclude` applies,
-`include` does not, as it lists source files). Its findings are in the *security* category and go
-through the same report, review, SARIF, baseline and gate as the others; the SARIF rule links here.
+These security checks are ProvenFlow's own: they run in every analysis, with no tool to install,
+on every file of the project that git lists (source files, and also configuration, Dockerfiles,
+workflows and Terraform; `exclude` applies, `include` does not, as it lists source files). Their
+findings are in the *security* category and go through the same report, review, SARIF, baseline
+and gate as the others; the SARIF rules link here.
 
 **Hardcoded secrets** (`hardcoded-secret`) in source code and configuration files (`.env`,
 `.properties`, `.ini`, YAML, JSON, TOML, XML, Terraform, shell scripts, `.npmrc`, PEM and key
@@ -503,11 +505,31 @@ reaches the report, SARIF, Code Quality, rdjson, the baseline and review comment
 remove it from the code, read it from the environment or a secret store at run time, and rotate
 it, as it stays in the repository's history.
 
-The check is on by default; turn it off in `provenflow.config.json`, or silence a single finding
-with an `ignore` entry and its reason:
+**Infrastructure as code** (`iac-…`):
+
+| rule | where | finds | severity |
+| --- | --- | --- | --- |
+| `iac-docker-root-user` | Dockerfile, Containerfile | the final stage sets no `USER`, or its last `USER` is root (images tagged `nonroot` and `scratch` are not reported) | warning |
+| `iac-docker-latest-tag` | Dockerfile | a base image with no tag or `:latest` (not `scratch`, earlier stages, `$ARG` images or digests) | warning |
+| `iac-docker-add-url` | Dockerfile | `ADD https://…` without `--checksum` | warning |
+| `iac-docker-curl-pipe-shell` | Dockerfile | `RUN curl … \| sh` (or `wget`, into `bash`, `python`…) | warning |
+| `iac-docker-secret-in-env` | Dockerfile | `ENV` or `ARG` of a name that holds a secret: an error with a literal value, a warning without (build arguments are kept in the image history) | error, warning |
+| `iac-gha-unpinned-action` | workflows, `action.yml` | `uses:` of an action or reusable workflow not pinned to a 40-character commit SHA (local `./` actions are not reported) | warning; note for GitHub's own `actions/*` and `github/*` |
+| `iac-gha-pr-target-checkout` | workflows | a `pull_request_target` workflow whose `actions/checkout` step checks out the pull request's head (`github.event.pull_request.head.sha` or `.ref`, `github.head_ref`, `refs/pull/…`) | error |
+| `iac-gha-write-all-permissions` | workflows | `permissions: write-all`, at the top or in a job | warning |
+| `iac-gha-missing-permissions` | workflows | no top-level `permissions` and at least one job without its own: the token gets the repository's default permissions | note (the default depends on the repository's settings) |
+| `iac-gha-script-injection` | workflows, `action.yml` | `${{ github.event.issue.title }}`, `….body`, `pull_request.head.ref`, `comment.body`, `head_commit.message`, `github.head_ref` and the other values an outsider chooses, inside a `run:` script or a github-script `script:` | error |
+| `iac-tf-public-bucket` | `*.tf` | an S3 bucket ACL `public-read`, `public-read-write` or `authenticated-read`; a GCS bucket granted to `allUsers` or `allAuthenticatedUsers`; an Azure container with anonymous access, or an account allowing it | error |
+| `iac-tf-open-security-group` | `*.tf` | ingress from `0.0.0.0/0` or `::/0` that covers port 22 or 3389 (or all ports): AWS security groups and rules, GCP firewalls, Azure network security rules | error |
+| `iac-tf-unencrypted-storage` | `*.tf` | `aws_ebs_volume` and `aws_efs_file_system` without `encrypted = true`, `aws_db_instance` and `aws_rds_cluster` without `storage_encrypted = true`, ElastiCache without `at_rest_encryption_enabled = true` (EBS volumes are not reported when the file turns on `aws_ebs_encryption_by_default`; replicas and restores from snapshots inherit their source) | warning |
+
+YAML and HCL are read line by line, by indentation and by braces, not with full parsers: values
+passed through Terraform variables or modules, and anchors or expressions in YAML, are not
+followed. Each check is on by default; turn one off in `provenflow.config.json`, or silence a
+single finding with an `ignore` entry and its reason:
 
 ```json
-"security": { "secrets": false }
+"security": { "secrets": true, "iac": false }
 ```
 
 ### Confirmed on the code
@@ -992,7 +1014,7 @@ cycles and paradigm profiles.
   "agents": { "failOn": "warning", "requireTests": true },
   "review": { "feedback": "provenflow-feedback.json", "minPrecision": 0.5, "minAnswers": 5, "rules": { "long-function": "inline" } },
   "checks": { "skip": ["flag-argument"] },
-  "security": { "secrets": true }
+  "security": { "secrets": true, "iac": true }
 }
 ```
 
@@ -1028,8 +1050,9 @@ cycles and paradigm profiles.
   summary of the change to the review (see [Summary of the change](#summary-of-the-change-written-by-an-llm)).
 - `checks` selects the entries of the [patterns and practices catalogue](#patterns-and-practices-the-catalogue)
   to check: `select` replaces the default selection, `skip` removes entries from it.
-- `security` turns ProvenFlow's own security checks on or off: `secrets` (hardcoded secrets), on
-  by default. See [Hardcoded secrets](#hardcoded-secrets).
+- `security` turns ProvenFlow's own security checks on or off: `secrets` (hardcoded secrets) and
+  `iac` (Dockerfiles, GitHub Actions, Terraform); both are on by default. See
+  [Secrets and infrastructure as code](#secrets-and-infrastructure-as-code).
 
 ## Code changes: quick fixes, review, apply
 

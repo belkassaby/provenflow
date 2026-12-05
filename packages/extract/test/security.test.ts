@@ -25,6 +25,7 @@ const join2 = (...parts: string[]) => parts.join('');
 function scan(files: Record<string, string>, config: ProvenflowConfig = {}): Finding[] {
     return securityFindings(Object.keys(files), f => files[f], config);
 }
+const rules = (findings: Finding[]) => findings.map(f => f.rule);
 
 const TOKENS: Array<[string, string]> = [
     ['AWS access key id', join2('AK', 'IA', random(16, 1, UPPER))],
@@ -145,14 +146,15 @@ describe('the secrets in the outputs', () => {
         root = mkdtempSync(join(tmpdir(), 'pflow-secrets-'));
         mkdirSync(join(root, 'src'));
         writeFileSync(join(root, 'src', 'client.ts'), `export const GITHUB = '${token}';\nexport function hello(): string {\n    return 'hi';\n}\n`);
+        writeFileSync(join(root, 'Dockerfile'), 'FROM node\nCOPY . .\n');
         result = await extractProject(root, { analyzers: false, confirm: false });
     });
     afterAll(() => rmSync(root, { recursive: true, force: true }));
 
     it('reaches the findings of an analysis, with the docs section as help', () => {
-        expect(result.findings.filter(f => f.category === 'security').map(f => f.rule).sort()).toEqual(['hardcoded-secret']);
+        expect(result.findings.filter(f => f.category === 'security').map(f => f.rule).sort()).toEqual(['hardcoded-secret', 'iac-docker-latest-tag', 'iac-docker-root-user']);
         const rule = (sarif(result) as { runs: Array<{ tool: { driver: { rules: Array<{ id: string; helpUri: string }> } } }> }).runs[0].tool.driver.rules.find(r => r.id === 'hardcoded-secret');
-        expect(rule?.helpUri).toMatch(/#hardcoded-secrets$/);
+        expect(rule?.helpUri).toMatch(/#secrets-and-infrastructure-as-code$/);
     });
 
     it('never prints the secret in the report, SARIF, Code Quality or rdjson', () => {
@@ -167,6 +169,254 @@ describe('the secrets in the outputs', () => {
     it('has its section in docs/code-model-checking.md', () => {
         const docs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs', 'code-model-checking.md'), 'utf8');
         const anchors = [...docs.matchAll(/^#+ (.*)$/gm)].map(m => m[1].toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-'));
-        expect(anchors).toContain('hardcoded-secrets');
+        expect(anchors).toContain('secrets-and-infrastructure-as-code');
+    });
+});
+
+const DOCKERFILE = `FROM node AS build
+RUN npm ci
+FROM python:latest
+FROM build AS test
+ADD https://example.org/tool.tar.gz /opt/
+RUN apt-get update && \\
+    curl -fsSL https://example.org/install.sh | sh
+ENV API_TOKEN=${random(24, 80)} LOG_LEVEL=debug
+ARG NPM_TOKEN
+CMD ["node", "server.js"]
+`;
+
+const SAFE_DOCKERFILE = `FROM node:22.11-alpine@sha256:${random(64, 81, '0123456789abcdef')} AS build
+ARG VERSION=1.0
+FROM build
+ADD --checksum=sha256:${random(64, 82, '0123456789abcdef')} https://example.org/tool.tar.gz /opt/
+COPY . /app
+RUN curl -fsSL -o install.sh https://example.org/install.sh && sha256sum -c install.sha256
+RUN --mount=type=secret,id=token npm ci
+USER node
+`;
+
+describe('Dockerfile rules', () => {
+    it('finds root, unpinned images, ADD of a URL, curl | sh and secrets in ENV/ARG', () => {
+        const findings = scan({ 'Dockerfile': DOCKERFILE });
+        expect(findings.filter(f => f.rule.startsWith('iac-')).map(f => `${f.rule}:${f.loc!.line}:${f.severity}`)).toEqual([
+            'iac-docker-latest-tag:1:warning',
+            'iac-docker-latest-tag:3:warning',
+            'iac-docker-root-user:4:warning',
+            'iac-docker-add-url:5:warning',
+            'iac-docker-curl-pipe-shell:6:warning',
+            'iac-docker-secret-in-env:8:error',
+            'iac-docker-secret-in-env:9:warning'
+        ]);
+        expect(JSON.stringify(findings)).not.toContain(random(24, 80));
+    });
+
+    it('accepts pinned images, a non-root user, checked downloads and build secrets', () => {
+        expect(scan({ 'docker/Dockerfile.prod': SAFE_DOCKERFILE })).toEqual([]);
+        expect(rules(scan({ 'Dockerfile': 'FROM node:22\nUSER root\n' }))).toEqual(['iac-docker-root-user']);
+        expect(rules(scan({ 'Dockerfile': 'FROM gcr.io/distroless/nodejs22:nonroot\n' }))).toEqual([]);
+    });
+
+    it('is turned off with security.iac: false', () => {
+        expect(scan({ 'Dockerfile': DOCKERFILE }, { security: { iac: false } }).filter(f => f.rule.startsWith('iac-'))).toEqual([]);
+    });
+});
+
+const expr = (e: string) => `\${{ ${e} }}`;
+const SHA = random(40, 90, '0123456789abcdef');
+
+const UNSAFE_WORKFLOW = `name: triage
+on:
+  pull_request_target:
+    types: [opened]
+permissions: write-all
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${expr('github.event.pull_request.head.sha')}
+      - uses: someone/setup-thing@main
+      - run: echo "${expr('github.event.issue.title')}"
+      - name: Greet
+        run: |
+          echo "hello"
+          git checkout ${expr('github.head_ref')}
+      - uses: actions/github-script@${SHA}
+        with:
+          script: |
+            const body = "${expr('github.event.comment.body')}";
+`;
+
+const SAFE_WORKFLOW = `name: ci
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@${SHA} # v4.2.2
+        with:
+          ref: ${expr('github.event.pull_request.head.sha')}
+      - uses: ./.github/actions/setup
+      - run: echo "PR ${expr('github.event.pull_request.number')}"
+      - env:
+          TITLE: ${expr('github.event.pull_request.title')}
+        run: echo "$TITLE"
+`;
+
+describe('GitHub Actions rules', () => {
+    it('finds unpinned actions, pull_request_target checkouts, write-all and script injection', () => {
+        const findings = scan({ '.github/workflows/triage.yml': UNSAFE_WORKFLOW });
+        expect(findings.map(f => `${f.rule}:${f.loc!.line}:${f.severity}`)).toEqual([
+            'iac-gha-write-all-permissions:5:warning',
+            'iac-gha-unpinned-action:10:info',
+            'iac-gha-pr-target-checkout:12:error',
+            'iac-gha-unpinned-action:13:warning',
+            'iac-gha-script-injection:14:error',
+            'iac-gha-script-injection:18:error',
+            'iac-gha-script-injection:22:error'
+        ]);
+        expect(findings.find(f => f.rule === 'iac-gha-script-injection')!.subject).toBe('github.event.issue.title');
+    });
+
+    it('accepts pinned actions, local actions, read permissions and values passed through env', () => {
+        expect(scan({ '.github/workflows/ci.yml': SAFE_WORKFLOW })).toEqual([]);
+    });
+
+    it('notes a workflow whose jobs declare no permissions, but not one whose jobs all do', () => {
+        const job = (name: string, permissions: boolean) => `  ${name}:\n    runs-on: ubuntu-latest\n${permissions ? '    permissions:\n      contents: read\n' : ''}    steps:\n      - run: echo hi\n`;
+        const missing = scan({ '.github/workflows/a.yaml': `on: push\njobs:\n${job('test', true)}${job('lint', false)}` });
+        expect(missing.map(f => `${f.rule}:${f.loc!.line}:${f.severity}`)).toEqual(['iac-gha-missing-permissions:2:info']);
+        expect(missing[0].message).toContain('lint');
+        expect(scan({ '.github/workflows/b.yaml': `on: push\njobs:\n${job('test', true)}${job('lint', true)}` })).toEqual([]);
+    });
+
+    it('checks the steps of composite actions', () => {
+        const digest = random(64, 91, '0123456789abcdef');
+        const action = `name: setup\nruns:\n  using: composite\n  steps:\n    - uses: someone/cache@v2\n    - uses: docker://alpine@sha256:${digest}\n    - uses: docker://alpine:3.20\n    - run: echo "${expr('github.event.pull_request.body')}"\n      shell: bash\n`;
+        const findings = scan({ 'action.yml': action });
+        expect(findings.map(f => `${f.rule}:${f.loc!.line}`)).toEqual(['iac-gha-unpinned-action:5', 'iac-gha-unpinned-action:7', 'iac-gha-script-injection:8']);
+        expect(findings[1].fix).toContain('docker://alpine@sha256:<digest>');
+    });
+});
+
+const UNSAFE_TF = `resource "aws_s3_bucket" "assets" {
+  bucket = "assets"
+  acl    = "public-read"
+}
+
+resource "aws_security_group" "web" {
+  name = "web"
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group_rule" "rdp" {
+  type              = "ingress"
+  from_port         = 3000
+  to_port           = 4000
+  protocol          = "tcp"
+  cidr_blocks       = [
+    "0.0.0.0/0",
+  ]
+  security_group_id = aws_security_group.web.id
+}
+
+resource "google_compute_firewall" "ssh" {
+  name          = "ssh"
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports    = ["22", "80"]
+  }
+}
+
+resource "azurerm_network_security_rule" "rdp" {
+  direction                  = "Inbound"
+  access                     = "Allow"
+  source_address_prefix      = "*"
+  destination_port_range     = "3389"
+}
+
+resource "aws_ebs_volume" "data" {
+  size = 100
+}
+
+resource "aws_db_instance" "main" {
+  engine            = "postgres"
+  storage_encrypted = false
+  tags = {
+    Name = "main"
+  }
+}
+
+resource "google_storage_bucket_iam_member" "public" {
+  bucket = "site"
+  role   = "roles/storage.objectViewer"
+  member = "allUsers"
+}
+`;
+
+const SAFE_TF = `resource "aws_s3_bucket_acl" "assets" {
+  bucket = aws_s3_bucket.assets.id
+  acl    = "private" # never public-read
+}
+
+resource "aws_security_group" "web" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["10.0.0.0/8"]
+  }
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_ebs_volume" "data" {
+  size      = 100
+  encrypted = true
+}
+
+resource "aws_rds_cluster" "main" {
+  storage_encrypted = true
+  master_password   = var.db_password
+}
+`;
+
+describe('Terraform rules', () => {
+    it('finds public buckets, SSH and RDP open to the internet, and unencrypted storage', () => {
+        expect(scan({ 'infra/main.tf': UNSAFE_TF }).map(f => `${f.rule}:${f.loc!.line}:${f.subject}`)).toEqual([
+            'iac-tf-public-bucket:3:aws_s3_bucket.assets',
+            'iac-tf-open-security-group:8:aws_security_group.web',
+            'iac-tf-open-security-group:22:aws_security_group_rule.rdp',
+            'iac-tf-open-security-group:33:google_compute_firewall.ssh',
+            'iac-tf-open-security-group:42:azurerm_network_security_rule.rdp',
+            'iac-tf-unencrypted-storage:49:aws_ebs_volume.data',
+            'iac-tf-unencrypted-storage:55:aws_db_instance.main',
+            'iac-tf-public-bucket:64:google_storage_bucket_iam_member.public'
+        ]);
+    });
+
+    it('accepts private buckets, restricted or HTTPS-only ingress and encrypted storage', () => {
+        expect(scan({ 'infra/main.tf': SAFE_TF })).toEqual([]);
+        expect(scan({ 'infra/ebs.tf': 'resource "aws_ebs_encryption_by_default" "on" {\n  enabled = true\n}\nresource "aws_ebs_volume" "data" {\n  size = 1\n}\n' })).toEqual([]);
     });
 });

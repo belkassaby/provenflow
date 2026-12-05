@@ -322,7 +322,7 @@ async function runInstalledAnalyzers(run: Run, facts: Facts, changedSources: str
     }
 }
 
-/** ProvenFlow's own security checks (secrets), on every file of the project, not only its source files. */
+/** ProvenFlow's own security checks (secrets, infrastructure as code), on every file of the project, not only its source files. */
 function securityPhase(run: Run): Finding[] {
     const { root, config, options } = run;
     const restored = [...(options.overrides ?? [])].filter(([, text]) => text.trim()).map(([f]) => f);
