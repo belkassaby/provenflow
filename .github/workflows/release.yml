@@ -6,6 +6,9 @@ name: Release
 # - the VS Code extension (.vsix) and the JetBrains plugin (.zip);
 # - SHA256SUMS.txt, the checksums of all of them.
 # Verify a file with `gh attestation verify <file> --repo belkassaby/provenflow` (docs/code-model-checking.md).
+# Then the extension goes to the Visual Studio Marketplace (VSCE_PAT) and Open VSX (OVSX_PAT), and
+# the plugin to JetBrains Marketplace (PUBLISH_TOKEN; signed with CERTIFICATE_CHAIN, PRIVATE_KEY and
+# PRIVATE_KEY_PASSWORD); each of those jobs is skipped when its secret is missing.
 # The desktop installers are built, and attested, by desktop.yml.
 on:
   push:
@@ -156,3 +159,99 @@ jobs:
           done
       - if: env.NODE_AUTH_TOKEN == ''
         run: echo "NPM_TOKEN is not set; the packages are attached to the release only."
+
+  # The marketplaces: each job runs only when its secret is set, so forks and repositories without
+  # them pass (docs/vscode.md and docs/jetbrains.md, "Publishing").
+  marketplaces:
+    name: Which marketplaces are configured
+    runs-on: ubuntu-latest
+    outputs:
+      vsce: ${{ steps.secrets.outputs.vsce }}
+      ovsx: ${{ steps.secrets.outputs.ovsx }}
+      jetbrains: ${{ steps.secrets.outputs.jetbrains }}
+    steps:
+      - id: secrets
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+        run: |
+          {
+            echo "vsce=${VSCE_PAT:+true}"
+            echo "ovsx=${OVSX_PAT:+true}"
+            echo "jetbrains=${PUBLISH_TOKEN:+true}"
+          } >> "$GITHUB_OUTPUT"
+
+  visual-studio-marketplace:
+    name: Publish to the Visual Studio Marketplace
+    needs: [release, marketplaces]
+    if: needs.marketplaces.outputs.vsce == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-packages
+          path: dist
+      # The attested .vsix of the release, as it is.
+      - run: npx --yes @vscode/vsce@4.1.1 publish --packagePath dist/provenflow-vscode-*.vsix
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+
+  open-vsx:
+    name: Publish to Open VSX
+    needs: [release, marketplaces]
+    if: needs.marketplaces.outputs.ovsx == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-packages
+          path: dist
+      - run: npx --yes ovsx@1.4.0 publish dist/provenflow-vscode-*.vsix
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+
+  jetbrains-marketplace:
+    name: Publish to JetBrains Marketplace
+    needs: [release, marketplaces]
+    if: needs.marketplaces.outputs.jetbrains == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '25'
+      # The plugin's change notes are the release's notes, as HTML (headings, lists, paragraphs).
+      - name: Change notes from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes=$(gh release view "$TAG" --json body --jq .body)
+          html=$(printf '%s\n' "$notes" | sed -e 's/\r$//' -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' | awk '
+            /^[-*] / { if (!list) { print "<ul>"; list = 1 } sub(/^[-*] /, ""); print "<li>" $0 "</li>"; next }
+            { if (list) { print "</ul>"; list = 0 } }
+            /^#+ / { sub(/^#+ /, ""); print "<h3>" $0 "</h3>"; next }
+            NF { print "<p>" $0 "</p>" }
+            END { if (list) print "</ul>" }')
+          [ -n "$html" ] || html="<p>ProvenFlow $TAG.</p>"
+          { echo 'PLUGIN_CHANGE_NOTES<<PFLOW_NOTES_END'; echo "$html"; echo 'PFLOW_NOTES_END'; } >> "$GITHUB_ENV"
+      # Signed when CERTIFICATE_CHAIN and PRIVATE_KEY are set (signPlugin is skipped otherwise).
+      - name: publishPlugin
+        working-directory: packages/jetbrains
+        run: ./gradlew --no-daemon publishPlugin
+        env:
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}

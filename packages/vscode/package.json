@@ -10,6 +10,22 @@
     "type": "git",
     "url": "https://github.com/belkassaby/provenflow"
   },
+  "homepage": "https://github.com/belkassaby/provenflow/blob/main/docs/vscode.md",
+  "bugs": {
+    "url": "https://github.com/belkassaby/provenflow/issues"
+  },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1f4f99",
+    "theme": "dark"
+  },
+  "keywords": [
+    "model checking",
+    "nuxmv",
+    "code review",
+    "static analysis",
+    "state machine"
+  ],
   "type": "commonjs",
   "main": "./out/extension.js",
   "engines": {

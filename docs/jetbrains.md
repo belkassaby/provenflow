@@ -22,6 +22,16 @@ command-line tool on the project, reads the report it writes, and shows it in th
 The plugin contains no analysis of its own. It runs the same `pflow extract` as the CLI, the GitHub
 Action and the VS Code extension, with the same `provenflow.config.json` and baseline.
 
+## Install
+
+Once the plugin is published, install it from **Settings | Plugins | Marketplace**: search for
+**ProvenFlow** ([JetBrains Marketplace](https://plugins.jetbrains.com/search?search=ProvenFlow)).
+
+Each [GitHub release](https://github.com/belkassaby/provenflow/releases) also has
+`provenflow-jetbrains-<version>.zip`, with SLSA build provenance (`gh attestation verify
+provenflow-jetbrains-<version>.zip --repo belkassaby/provenflow`). Install it with **⚙ → Install
+Plugin from Disk…**, as below.
+
 ## Build and install
 
 The plugin is built with Gradle and the IntelliJ Platform Gradle plugin. It needs Java 25, which the
@@ -175,6 +185,31 @@ the VS Code extension's: see [docs/vscode.md](vscode.md#development). The tabs f
 or dark theme, and **Browse…** opens the IDE's folder dialog. Checking a model needs nuXmv
 (`NUXMV_PATH`), as in the other versions of the editor. A `.pflow` file's ProvenFlow tab shows the
 text as it was when the tab opened.
+
+## Publishing
+
+A version tag publishes the plugin to JetBrains Marketplace: the `jetbrains-marketplace` job of
+`.github/workflows/release.yml` runs `./gradlew publishPlugin` with Java 25. The IntelliJ Platform
+Gradle plugin's `signing` and `publishing` settings in `build.gradle.kts` read these secrets
+(Settings → Secrets and variables → Actions):
+
+| Secret | What it is |
+| --- | --- |
+| `PUBLISH_TOKEN` | A JetBrains Marketplace token (your profile → **My Tokens**). The job is skipped without it. |
+| `CERTIFICATE_CHAIN` | The plugin signing certificate chain (PEM), e.g. `chain.crt`. |
+| `PRIVATE_KEY` | Its private key (PEM). |
+| `PRIVATE_KEY_PASSWORD` | The key's password, if it is encrypted. |
+
+[Plugin signing](https://plugins.jetbrains.com/docs/intellij/plugin-signing.html) describes how to
+make the key and the certificate. Without `CERTIFICATE_CHAIN` and `PRIVATE_KEY`, `signPlugin` is
+skipped and the plugin is uploaded unsigned.
+
+The plugin's change notes are the notes of the GitHub release, turned into HTML (the
+`PLUGIN_CHANGE_NOTES` variable, which `build.gradle.kts` passes to `pluginConfiguration`). The
+vendor and the description are in `plugin.xml`, and the version in `gradle.properties`; the release
+workflow fails when the version differs from the tag. The very first upload of a new plugin must be
+made by hand on the Marketplace's website (**Upload plugin**), with the zip of a release; the job
+publishes the versions after it.
 
 ## Development
 

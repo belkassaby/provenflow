@@ -737,6 +737,9 @@ cd packages/vscode && npx @vscode/vsce package --no-dependencies   # provenflow-
 code --install-extension provenflow-vscode-0.2.1.vsix   # or Extensions view → ⋯ → Install from VSIX…
 ```
 
+Once published, it installs from the Visual Studio Marketplace or Open VSX: search for ProvenFlow
+in the Extensions view ([docs/vscode.md](docs/vscode.md#install)).
+
 ### 5. Or in a JetBrains IDE
 
 The JetBrains plugin does the same in IntelliJ IDEA, WebStorm, PyCharm and the other IntelliJ
@@ -746,6 +749,9 @@ Platform IDEs, 2026.2 or later ([docs/jetbrains.md](docs/jetbrains.md)):
 cd packages/jetbrains && ./gradlew buildPlugin   # build/distributions/provenflow-jetbrains-0.2.1.zip
 # Settings | Plugins | ⚙ → Install Plugin from Disk…
 ```
+
+Once published, it installs from **Settings | Plugins | Marketplace**
+([docs/jetbrains.md](docs/jetbrains.md#install)).
 
 Instead of building them, you can download them: each version tag attaches the npm package
 tarballs, the `.vsix`, the JetBrains zip and `SHA256SUMS.txt` to its

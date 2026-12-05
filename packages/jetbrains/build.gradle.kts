@@ -24,6 +24,18 @@ intellijPlatform {
         ideaVersion {
             sinceBuild = "262"
         }
+        // The release's notes (HTML), set by the release workflow; plugin.xml has none of its own.
+        changeNotes = providers.environmentVariable("PLUGIN_CHANGE_NOTES")
+    }
+    // Signing and publishing to JetBrains Marketplace (./gradlew publishPlugin), from the secrets of the
+    // release workflow. Without CERTIFICATE_CHAIN and PRIVATE_KEY the plugin is not signed.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
     }
     // Plugins are searchable without an index of their settings page.
     buildSearchableOptions = false

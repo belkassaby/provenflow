@@ -1583,7 +1583,9 @@ workflow.
 
 The npm packages are marked `"private": true`, so they are attached to the release and not
 published. The `npm` job publishes each package that is no longer private with
-`npm publish --provenance`, and only when the repository has an `NPM_TOKEN` secret.
+`npm publish --provenance`, and only when the repository has an `NPM_TOKEN` secret. The VS Code
+extension and the JetBrains plugin are published to their marketplaces by the same workflow (see
+[docs/vscode.md](vscode.md#publishing) and [docs/jetbrains.md](jetbrains.md#publishing)).
 
 ## Trends over time: pflow trends
 
