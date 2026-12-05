@@ -148,7 +148,8 @@ function withAgents(run: ReviewRun, root: string, base: string, changed: Changed
     if (!run.agents.commits.length) return;
     const lines = [...run.agents.lines.values()].reduce((n, s) => n + s.size, 0);
     const policy = run.config.agents ?? {};
-    run.extras.push(`${run.agents.commits.length} commit(s) by coding agents wrote ${lines} of the changed lines: findings there fail at ${policy.failOn ?? 'warning'} level${policy.requireTests !== false ? ', and changes need tests' : ''}.`);
+    const traced = run.agents.traced ? ` (${run.agents.traced} attributed to an AI by Agent Trace records)` : '';
+    run.extras.push(`${run.agents.commits.length} commit(s) by coding agents wrote ${lines} of the changed lines${traced}: findings there fail at ${policy.failOn ?? 'warning'} level${policy.requireTests !== false ? ', and changes need tests' : ''}.`);
 }
 
 /** The text of a file of the project. */

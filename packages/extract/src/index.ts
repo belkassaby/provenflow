@@ -23,6 +23,7 @@ export type { IncrementalInfo, PreviousRun } from './incremental.js';
 export { findingKey } from './incremental.js';
 export * from './quality/index.js';
 export * from './gate.js';
+export { AGENT_TRACE_DIR, AGENT_TRACE_NOTES, parseRecords as parseTraceRecords, readTraceRecords, traceIndex, tracedToAgent, type LineOrigin, type TraceIndex, type TraceRecord } from './agent-trace.js';
 export { compareResults, comparisonMarkdown, type Comparison } from './compare.js';
 export { proposeConfig, type ProposedConfig } from './init.js';
 export { readInstructions, rulesFromInstructions, validateFragment, mergeConfigs, INSTRUCTION_FILES, type InstructionResult } from './instructions.js';

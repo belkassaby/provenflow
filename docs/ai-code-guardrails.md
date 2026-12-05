@@ -319,7 +319,7 @@ December 2026.
 | 15 | Conventions | Instruction files read from the base revision as candidate rules, kept only if they validate | LLM trust model | done (`pflow init --instructions`) |
 | 16 | Platforms | GitLab Code Quality, rdjson (reviewdog), Azure PR status; Checks API in batches of 50 | `report.ts`, `review.ts` | done (`azure-devops.ts`, `pflow review --azure`: a pull-request status, threads on changed lines, a summary thread) |
 | 17 | Best practice | Hallucinated dependencies: imports neither declared nor installed | import facts | done for TypeScript/JavaScript, Python and Go; no registry lookup |
-| 18 | Agents | Stricter policy for agent-written lines (trailers, Git AI notes) | item 2 | done; Agent Trace records are not read yet |
+| 18 | Agents | Stricter policy for agent-written lines (trailers, Git AI notes, Agent Trace records) | item 2 | done (`gate.ts`, `agent-trace.ts`: records in `.agent-trace/` or `refs/notes/agent-trace`, mapped to lines through `git blame`) |
 | 19 | Feedback | Per-rule acceptance in the review summary | review markers | done |
 | 20 | Conventions | A catalogue of the patterns, principles (*The Pragmatic Programmer*) and anti-patterns checked, each explained in Fowler's pattern form with an example, selectable per project (`checks`) and in the editor; edits shown file by file, before/after | pattern recognition, quality rules, quick fixes | done (`catalogue/`, `quality/practices.ts`, [patterns-and-practices.md](patterns-and-practices.md)) |
 | 21 | Feedback | How often counterexamples are real, per rule, every counterexample replayed | `replay.ts` | done (`pflow bench`); no published numbers yet |

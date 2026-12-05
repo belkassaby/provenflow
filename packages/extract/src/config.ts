@@ -121,7 +121,7 @@ export interface MutationConfig {
     timeoutSec?: number;
 }
 
-/** Stricter rules for lines written by coding agents (detected from commit trailers and Git AI notes). */
+/** Stricter rules for lines written by coding agents (detected from commit trailers, Git AI notes and Agent Trace records). */
 export interface AgentPolicyConfig {
     /** Severity at or above which findings on agent-written lines fail the check (default: warning). */
     failOn?: 'error' | 'warning' | 'info';
@@ -129,6 +129,8 @@ export interface AgentPolicyConfig {
     requireTests?: boolean;
     /** Extra author patterns (regular expressions) to recognise agents by. */
     authors?: string[];
+    /** Agent Trace records: files or folders, relative to the root (default `.agent-trace`); notes under refs/notes/agent-trace are read too. */
+    traces?: string[];
 }
 
 /**

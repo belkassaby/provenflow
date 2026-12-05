@@ -1041,8 +1041,9 @@ cycles and paradigm profiles.
   where each run's measures go (`false`: nowhere); `c4.model` is the C4 model compared with the code
   (found under `docs/` by default; `false` turns the comparison off).
 - `baseline` is the file of accepted findings (default `provenflow-baseline.json` when it exists).
-- `agents` sets how lines written by coding agents are held: `failOn`, `requireTests`, and `authors`
-  (extra patterns that recognise an agent).
+- `agents` sets how lines written by coding agents are held: `failOn`, `requireTests`, `authors`
+  (extra patterns that recognise an agent), and `traces` (where the Agent Trace records are, default
+  `.agent-trace`).
 - `review` sets what a pull-request review comments on inline: the answers file (`feedback`,
   `false` for none), the share of answered findings a rule needs to have been real (`minPrecision`,
   after `minAnswers` answers), and `rules` placed `inline` or in the `summary` whatever the answers
@@ -1449,12 +1450,39 @@ pflow baseline . --update                # after fixing some: remove them from t
 - **Which lines.** `pflow review` finds the commits since the base whose author or `Co-authored-by`
   trailer is a coding agent (Claude, Copilot, Codex, Cursor, Devin, Jules, Gemini, Aider...), or that
   carry a Git AI note (`refs/notes/ai`). `git blame` then gives the changed lines they wrote.
+- **Agent Trace records** ([agent-trace.dev](https://agent-trace.dev/), RFC v0.1.0) attribute line
+  ranges, rather than whole commits, to an AI. See [Agent Trace records](#agent-trace-records).
 - **What applies to them.** Findings there fail at `agents.failOn` (default `warning`), and a change
   without a test change fails too (`agents.requireTests`, default true).
-- **What the summary shows.** How many commits and lines were agent-written.
+- **What the summary shows.** How many commits and lines were agent-written, and how many of
+  those lines came from Agent Trace records.
 
 The review summary also shows, per rule, how many findings were commented on the pull request and
 how many were fixed afterwards. A rule whose comments are seldom acted on is noise to tune.
+
+#### Agent Trace records
+
+A record says which line ranges of which files a conversation with an AI wrote, at a revision
+(`vcs.revision`). ProvenFlow reads the records from:
+- `.agent-trace/` in the repository, or the files and folders listed in `agents.traces`: `*.json`
+  files with one record or an array of records, and `*.jsonl` files with one record per line;
+- git notes under `refs/notes/agent-trace` on the commits of the change, holding records as JSON or
+  JSON Lines. A record without `vcs` is about the commit its note is on.
+
+A changed line counts as agent-written when the trace of the commit that last touched it (from
+`git blame`) has a range containing the line's number in that commit, as the spec describes. The
+commit may be named by a full or abbreviated revision, and a file renamed since is found under its
+old path. The stricter policy then applies to that line only, not to the rest of the commit.
+
+The spec leaves some points open. ProvenFlow assumes:
+- ranges are inclusive (`start_line` to `end_line`, 1-based);
+- contributors `ai` and `mixed` (AI output a person edited) are agent-written, while `human` and
+  `unknown` are not. A range's own `contributor` overrides its conversation's;
+- a record in a file with no `vcs` is about the files as they are in the working tree;
+- the `version` is not checked, because the spec's own example (`0.1.0`) fails its schema's pattern.
+
+Storage is up to each tool, so records written elsewhere need a step that copies them to
+`.agent-trace/` or adds them as notes. `content_hash` is not used.
 
 ## Coding agents: MCP server, hooks, setup steps
 
@@ -1694,7 +1722,7 @@ What a team adopting ProvenFlow in CI should know:
   tokens (Type-3). It does not find code that does the same thing written differently (Type-4).
 - **Coverage** is read from reports; ProvenFlow does not run the tests to produce them. Mutation
   testing runs the project's tests once per mutant, so it is opt-in.
-- **Agent attribution** relies on commit trailers and Git AI notes; an agent that commits under a
-  person's name, without a trailer, is not recognised.
+- **Agent attribution** relies on commit trailers, Git AI notes and Agent Trace records; an agent
+  that commits under a person's name, without a trailer or a record, is not recognised.
 
 The research behind these choices is in [ai-code-guardrails.md](ai-code-guardrails.md).
