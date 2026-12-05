@@ -1664,7 +1664,9 @@ posts the review to the pull request in Azure Repos:
   (`SYSTEM_PULLREQUEST_SOURCECOMMITID`), not on the pull request as a whole. A slow run for an
   older push therefore cannot stand for a newer one, and the policy can expire the status when the
   source branch changes ("Reset status whenever there are new changes"). When no iteration has that
-  commit, no status is posted. When the review cannot be posted, the status is `error`.
+  commit, no status is posted. When the review cannot be posted (a token without the permission,
+  Azure DevOps unavailable), ProvenFlow tries to set the status to `error` and `pflow review` exits
+  with 1, whatever the findings, so the build validation does not pass without its status.
 - one **comment thread** per new finding, on its line of the changed file: the same text as the
   GitHub comments, with verified changes as plain code blocks (Azure Repos has no one-click
   suggestion). Threads Azure DevOps refuses are folded into the summary.

@@ -1,7 +1,7 @@
 /** `pflow review --azure`: the review posted to an Azure DevOps pull request from an Azure Pipelines run. */
 import { azureDescription, azureTargetFromEnv, findingKey, publishAzureReview, publishAzureStatus, type ReviewComment, type ReviewRun } from '@provenflow/extract';
 
-/** Posts the review's threads, summary and status; exit 1 outside an Azure Pipelines pull-request run. */
+/** Posts the review's threads, summary and status; exit 1 outside an Azure Pipelines pull-request run, or when posting fails. */
 export async function postToAzure(run: ReviewRun, summary: string, comments: ReviewComment[]): Promise<number> {
     const target = azureTargetFromEnv();
     if (!target) {
@@ -13,9 +13,11 @@ export async function postToAzure(run: ReviewRun, summary: string, comments: Rev
     try {
         const posted = await publishAzureReview(target, { summary, comments, keys: run.relevant.map(findingKey), state: run.failing.length ? 'failed' : 'succeeded', description });
         console.log(`Azure DevOps review: ${posted.posted} new thread(s), ${posted.alreadyReported} already reported, ${posted.fixed} no longer reported${posted.folded ? `, ${posted.folded} folded into the summary` : ''}.`);
+        return 0;
     } catch (error) {
-        console.error(`warning: ${(error as Error).message}`);
+        // A build validation must not pass when the status and threads it asked for were never posted.
+        console.error(`error: the review could not be posted to Azure DevOps: ${(error as Error).message}`);
         await publishAzureStatus(target, 'error', `the review could not be posted: ${(error as Error).message}`.slice(0, 200)).catch(() => undefined);
+        return 1;
     }
-    return 0;
 }
