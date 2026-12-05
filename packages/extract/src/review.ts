@@ -11,7 +11,7 @@ import type { ExtractionResult } from './project.js';
 import { formatLocation } from './ir.js';
 import type { Finding } from './models.js';
 import { findingKey } from './incremental.js';
-import { githubApi, marker, MARKER, versionMarker, type GithubApi, type GithubTarget } from './github-api.js';
+import { findingKeyOfComment, githubApi, marker, MARKER, versionMarker, type GithubApi, type GithubTarget } from './github-api.js';
 import { PROVENFLOW_VERSION } from './version.js';
 import { labelsFromComments } from './review-feedback.js';
 import { disputedMarkdown } from './review-placement.js';
@@ -78,21 +78,42 @@ export interface ReviewComment {
     side: 'RIGHT';
     start_side?: 'RIGHT';
     body: string;
-    /** The finding's identity across pushes (lines move): not sent to GitHub, it is in the body as a marker. */
+    /** The finding's identity across pushes (lines move; see commentKeys): not sent to GitHub, it is in the body as a marker. */
     key: string;
+}
+
+/**
+ * The key each finding's comment carries: its finding key (rule|subject|file, no line, so that it
+ * survives lines moving), and for the second, third... finding of the same key in line order,
+ * `#2`, `#3`..., so that each comment is followed, and answered as fixed, on its own. The first keeps
+ * the plain key, as comments of earlier versions have it. Number the same list for the comments and
+ * for the review's keys (the findings of the run, before placement).
+ */
+export function commentKeys(findings: Finding[]): Map<Finding, string> {
+    const groups = new Map<string, Finding[]>();
+    for (const f of findings) groups.set(findingKey(f), [...(groups.get(findingKey(f)) ?? []), f]);
+    const keys = new Map<Finding, string>();
+    for (const [key, group] of groups) {
+        const ordered = [...group].sort((a, b) => (a.loc?.line ?? 0) - (b.loc?.line ?? 0));
+        ordered.forEach((f, i) => keys.set(f, i === 0 ? key : `${key}#${i + 1}`));
+    }
+    return keys;
 }
 
 const SUMMARY = 'summary';
 const FIXED = 'fixed';
 
-/** One review comment per finding on a changed line; verified single-file changes become suggestions. */
-export function reviewComments(findings: Finding[], changed: ChangedLines, read: (file: string) => string | undefined): ReviewComment[] {
+/**
+ * One review comment per finding on a changed line; verified single-file changes become suggestions.
+ * `keys` numbers repeated findings (commentKeys of the run's findings, when `findings` is a part of them).
+ */
+export function reviewComments(findings: Finding[], changed: ChangedLines, read: (file: string) => string | undefined, keys: Map<Finding, string> = commentKeys(findings)): ReviewComment[] {
     return findings.flatMap(f => {
         const lines = f.loc ? changed.get(f.loc.file) : undefined;
         if (!f.loc || !lines?.has(f.loc.line)) return [];
         const suggestion = suggestionFor(f, lines, read);
-        const key = findingKey(f);
-        const body = commentBody(f, suggestion);
+        const key = keys.get(f) ?? findingKey(f);
+        const body = commentBody(f, key, suggestion);
         if (suggestion && suggestion.start < suggestion.end) return [{ path: f.loc.file, line: suggestion.end, start_line: suggestion.start, side: 'RIGHT' as const, start_side: 'RIGHT' as const, body, key }];
         return [{ path: f.loc.file, line: suggestion ? suggestion.end : f.loc.line, side: 'RIGHT' as const, body, key }];
     });
@@ -101,12 +122,12 @@ export function reviewComments(findings: Finding[], changed: ChangedLines, read:
 const SEVERITY_ICON = { error: '⛔', warning: '⚠️', info: 'ℹ️' } as const;
 const CONFIRMATION = { confirmed: '✓ confirmed', refuted: '✗ not reproduced', unknown: '? not checked' } as const;
 
-function commentBody(f: Finding, suggestion: { text: string } | undefined): string {
+function commentBody(f: Finding, key: string, suggestion: { text: string } | undefined): string {
     const parts = [`**${SEVERITY_ICON[f.severity]} ${f.rule}** · ${f.subject}`, '', f.message, '', `**Fix:** ${f.fix}`];
     if (f.confirmation) parts.push('', `**On the code:** ${CONFIRMATION[f.confirmation.status]} (${f.confirmation.by}): ${f.confirmation.detail}`);
     if (f.counterexample && f.counterexample.length > 1) parts.push('', '<details><summary>Counterexample</summary>', '', ...f.counterexample.map((s, i) => `${i}. ${s.event ? `\`${s.event}\` → ` : ''}**${s.state}**${s.loc ? ` (${formatLocation(s.loc)})` : ''}`), '', '</details>');
     if (suggestion) parts.push('', `**Suggested change** (${f.suggestedPatch!.by ?? 'LLM'}, ✓ verified: ${f.suggestedPatch!.note})`, '', '```suggestion', suggestion.text, '```');
-    parts.push('', `${marker(findingKey(f))} ${versionMarker(PROVENFLOW_VERSION)}`);
+    parts.push('', `${marker(key)} ${versionMarker(PROVENFLOW_VERSION)}`);
     return parts.join('\n');
 }
 
@@ -208,7 +229,7 @@ export async function publishReview(target: GithubTarget, payload: ReviewPayload
     for (const [, c] of gone) await api.call('POST', `${repo}/pulls/${payload.pull}/comments/${c.id}/replies`, { body: `✓ No longer reported at ${short}.\n\n${marker(FIXED)}` });
     const review = await postComments(api, repo, payload, fresh);
     const status = `\n\n<sub>At ${short}: ${fresh.length} new, ${payload.comments.length - fresh.length} already reported, ${gone.length} no longer reported since the last review.</sub>`;
-    const disputed = disputedMarkdown(labelsFromComments(inline, payload.pull), current);
+    const disputed = disputedMarkdown(labelsFromComments(inline, payload.pull), new Set([...current].map(findingKeyOfComment)));
     const summary = `${payload.summary}${review.folded}${disputed}${acceptance(reported, closed, new Set(gone.map(([k]) => k)))}${status}\n\n${marker(SUMMARY)}`;
     const summaryUrl = await upsertSummary(api, repo, payload.pull, summary);
     return { posted: review.posted, alreadyReported: payload.comments.length - fresh.length, fixed: gone.length, url: review.url, summaryUrl };

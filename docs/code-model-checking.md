@@ -1411,6 +1411,13 @@ Later pushes do not repeat the review. Each comment carries a hidden marker with
 - a finding that is gone gets a reply "✓ No longer reported at `<commit>`" under its comment;
 - the summary comment is edited in place, with the new, still-reported and fixed counts.
 
+When a file has several findings of the same rule and subject, the second, third and later ones (in
+line order) get `#2`, `#3`... in their marker. Each one is then counted and answered on its own:
+when one of three goes, one comment gets the reply, and when all go, all three do. The number
+follows line order, so when the middle one goes, the reply may land under a different comment of
+the three. The count stays right. Answers to a numbered comment count for the finding itself in
+`pflow feedback` and in the suggested `ignore` entries.
+
 `--state <dir>` keeps the run between pushes; the Action keeps it in the Actions cache, so a push
 re-analyses only the files it changed.
 

@@ -7,7 +7,7 @@ import { ChangeChecker, detectChecks } from '../src/buildcheck.js';
 import { extractProject, parseCbmcJson, parseEsbmc, parseKani, sarifToFindings, type Finding } from '../src/index.js';
 import { declaredInCode, gradePatternFindings } from '../src/patterns.js';
 import { emptyFacts } from '../src/ir.js';
-import { annotations, checkPayload, onChanged, parseUnifiedDiff, publishReview, reviewComments, type ReviewPayload } from '../src/review.js';
+import { annotations, checkPayload, commentKeys, onChanged, parseUnifiedDiff, publishReview, reviewComments, type ReviewPayload } from '../src/review.js';
 import { findTool } from '../src/tools/process.js';
 import { cleanStaleWorkspaces, materialize } from '../src/tools/workspace.js';
 import { lstatSync, mkdirSync, readFileSync, utimesSync } from 'node:fs';
@@ -251,6 +251,27 @@ describe('pull request review', () => {
         expect(await publishReview(target, payload([inj], 'f01'), gh.fetchImpl)).toMatchObject({ fixed: 0 });
         expect(gh.inline.filter(c => c.in_reply_to_id).map(c => c.body.split('\n')[0])).toEqual(['✓ No longer reported at f00.']);
         expect(gh.issue[0].body).toContain('0 new, 1 already reported, 0 no longer reported');
+    });
+
+    it('follows each of several findings of one rule, subject and file on its own comment', async () => {
+        const gh = fakeGithub();
+        const target = { token: 't', repository: 'o/r', pull: 7, commit: 'abc' };
+        const secret = (line: number) => finding(line, { rule: 'semgrep:js-hardcoded-secret', subject: 'CWE-798' });
+        const payload = (findings: Finding[], commit: string): ReviewPayload => {
+            const keys = commentKeys(findings);
+            return { repository: 'o/r', pull: 7, commit, summary: '### ProvenFlow review', comments: reviewComments(findings, changed, () => undefined, keys), keys: [...keys.values()] };
+        };
+        expect(await publishReview(target, payload([secret(11), secret(4), secret(5)], 'abc'), gh.fetchImpl)).toMatchObject({ posted: 3 });
+        // Numbered in line order; the first keeps the plain key that comments of earlier versions carry.
+        expect(gh.inline.map(c => /provenflow:(\S+) -->/.exec(c.body)?.[1])).toEqual(['semgrep:js-hardcoded-secret|CWE-798|src/a.ts#3', 'semgrep:js-hardcoded-secret|CWE-798|src/a.ts', 'semgrep:js-hardcoded-secret|CWE-798|src/a.ts#2']);
+        // The same findings again: nothing new.
+        expect(await publishReview(target, payload([secret(4), secret(5), secret(11)], 'def'), gh.fetchImpl)).toMatchObject({ posted: 0, alreadyReported: 3, fixed: 0 });
+        // One of them gone: one reply; then all gone: a reply under each of the other two.
+        expect(await publishReview(target, payload([secret(4), secret(5)], 'f00'), gh.fetchImpl)).toMatchObject({ fixed: 1 });
+        expect(await publishReview(target, payload([], 'f01'), gh.fetchImpl)).toMatchObject({ fixed: 2 });
+        const answered = gh.inline.filter(c => c.in_reply_to_id).map(c => c.in_reply_to_id);
+        expect(answered.sort()).toEqual(gh.inline.filter(c => !c.in_reply_to_id).map(c => c.id).sort());
+        expect(gh.issue[0].body).toContain('| semgrep:js-hardcoded-secret | 3 | 3 |');
     });
 
     it('lists findings answered as false positives on the pull request, with the ignore entries that accept them', async () => {

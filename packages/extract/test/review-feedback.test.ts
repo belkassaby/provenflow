@@ -119,4 +119,12 @@ describe('versions', () => {
         expect(commentVersion(`x\n\n<!-- provenflow:r|s|f --> ${versionMarker('0.2.1')}`)).toBe('0.2.1');
         expect(commentVersion('x\n\n<!-- provenflow:r|s|f -->')).toBeUndefined();
     });
+
+    it('labels an answer under the second comment of a finding key with the finding key itself', () => {
+        const labels = labelsFromComments([
+            { id: 1, body: 'x\n\n<!-- provenflow:r|s|src/a.ts#2 -->' },
+            { id: 2, in_reply_to_id: 1, body: 'False positive: the value is a test fixture.' }
+        ]);
+        expect(labels).toMatchObject([{ key: 'r|s|src/a.ts', rule: 'r', verdict: 'false-positive' }]);
+    });
 });

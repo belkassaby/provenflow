@@ -12,9 +12,17 @@ export interface GithubTarget {
 export const marker = (key: string) => `<!-- provenflow:${key.replace(/--/g, '- -')} -->`;
 export const MARKER = /<!-- provenflow:(.+?) -->/;
 
-/** The finding key (rule|subject|file), or `summary`/`fixed`, of a ProvenFlow comment; undefined for other comments. */
+/**
+ * The comment key of a ProvenFlow comment: the finding key (rule|subject|file), with `#2`, `#3`... for
+ * the later findings of the same key (see commentKeys); or `summary`/`fixed`; undefined for other comments.
+ */
 export function commentKey(body: string): string | undefined {
     return MARKER.exec(body)?.[1].replace(/- -/g, '--');
+}
+
+/** The finding key of a comment key: without the occurrence number. */
+export function findingKeyOfComment(key: string): string {
+    return key.replace(/#\d+$/, '');
 }
 
 /** Hidden next to the marker: the ProvenFlow version that made the finding, so answers can be weighed per version. */

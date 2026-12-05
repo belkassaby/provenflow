@@ -1,5 +1,5 @@
 /** `pflow review --azure`: the review posted to an Azure DevOps pull request from an Azure Pipelines run. */
-import { azureDescription, azureTargetFromEnv, findingKey, publishAzureReview, publishAzureStatus, type ReviewComment, type ReviewRun } from '@provenflow/extract';
+import { azureDescription, azureTargetFromEnv, commentKeys, publishAzureReview, publishAzureStatus, type ReviewComment, type ReviewRun } from '@provenflow/extract';
 
 /** Posts the review's threads, summary and status; exit 1 outside an Azure Pipelines pull-request run, or when posting fails. */
 export async function postToAzure(run: ReviewRun, summary: string, comments: ReviewComment[]): Promise<number> {
@@ -11,7 +11,7 @@ export async function postToAzure(run: ReviewRun, summary: string, comments: Rev
     const count = (s: 'error' | 'warning' | 'info') => run.relevant.filter(f => f.severity === s).length;
     const description = azureDescription({ error: count('error'), warning: count('warning'), info: count('info') }, run.failing.length);
     try {
-        const posted = await publishAzureReview(target, { summary, comments, keys: run.relevant.map(findingKey), state: run.failing.length ? 'failed' : 'succeeded', description });
+        const posted = await publishAzureReview(target, { summary, comments, keys: [...commentKeys(run.relevant).values()], state: run.failing.length ? 'failed' : 'succeeded', description });
         console.log(`Azure DevOps review: ${posted.posted} new thread(s), ${posted.alreadyReported} already reported, ${posted.fixed} no longer reported${posted.folded ? `, ${posted.folded} folded into the summary` : ''}.`);
         return 0;
     } catch (error) {
