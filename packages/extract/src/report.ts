@@ -11,6 +11,7 @@ import type { ExtractionResult } from './project.js';
 import { formatLocation } from './ir.js';
 import { modelToPflow, slug, type Finding } from './models.js';
 import { codeQuality, rdjson, sarif } from './report-formats.js';
+import { couplingSection, ownershipSection } from './report-git.js';
 import { scenarioFor } from './scenarios.js';
 import { trendTable, type HistoryEntry } from './history.js';
 
@@ -86,7 +87,7 @@ export function formatFindings(result: ExtractionResult, minimum: Finding['sever
 }
 
 function markdownReport(result: ExtractionResult, models: string[], scenarios: string[], skeletons: string[] = [], history: HistoryEntry[] = []): string {
-    return [header(result), ...findingSections(result), patternsSection(result), qualitySection(result), trendsSection(history), proofsSection(result), paradigmSection(result), dependenciesSection(result), modelsSection(result, models), scenariosSection(scenarios, skeletons), llmSection(result), notesSection(result)]
+    return [header(result), ...findingSections(result), patternsSection(result), qualitySection(result), ownershipSection(result.quality.metrics), couplingSection(result.quality.metrics), trendsSection(history), proofsSection(result), paradigmSection(result), dependenciesSection(result), modelsSection(result, models), scenariosSection(scenarios, skeletons), llmSection(result), notesSection(result)]
         .filter(Boolean)
         .join('\n');
 }

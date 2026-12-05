@@ -35,7 +35,9 @@ AI-generated code base, or a pull request:
   (from [OSV](https://osv.dev), opt-in, each with whether the code imports the package or only
   another package brings it in), the dependencies' licences against an allow or deny list (opt-in,
   without the network), and changed lines no test runs or checks (coverage reports,
-  mutation testing). Hotspots rank complex functions by how often git says their file changes, and
+  mutation testing). Hotspots rank complex functions by how often git says their file changes; the
+  same history shows who owns each part, the knowledge at risk (hotspots only one author changed,
+  files of authors who left) and the files of different packages that change together, and
   `pflow trends` shows how the measures moved over the runs, for one code base or all of an
   owner's projects. The
   limits and naming rules of each language come from its style guide and main linter
@@ -851,7 +853,7 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 | `pflow extract <dir> [-o out] [--config f] [--fail-on error\|warning\|none] [--fix] [--checks ids \| --skip ids] [--llm p:model] [--llm-fixes N] [--osv] [--no-analyzers] [--no-confirm] [--history file \| --no-history] [--progress-json]` | verified models of a code base, findings of the installed analysers, proofs about the code, findings with fixes and verified code changes, regression tests from the counterexamples (exit 5 on findings); `--osv` adds the known vulnerabilities and malware reports of the locked dependencies; each run is added to the code base's history; `--progress-json` writes each step as a `pflow-progress {json}` line on stderr, for IDEs |
 | `pflow review <dir> [--base ref] [--files] [--new-only] [--mutate N] [--coverage report] [--fix] [--fix-pr] [--github] [--check-run] [--llm provider:model --summary] [--fail-on …]` | the findings on the lines changed since `ref` (only those the change adds with `--new-only`); `--github` posts them as a pull-request review with verified suggestions; `--fix-pr` opens one pull request with every verified fix; `--summary` adds the LLM's summary of the change and an intent check against the description, labelled as the LLM's, never a finding and never gating |
 | `pflow fix-pr <dir> [--base ref] [--branch name] [--dry-run] [--llm p:model]` | every verified fix as one commit on a branch (the working tree is not touched), pushed, with a pull request opened or updated |
-| `pflow trends [<dir>...] [--projects] [--backfill N] [--last N] [--json] [-o file]` | how errors, warnings, duplication, complexity, false properties and coverage moved over the runs; `--projects` adds the owner's other projects, `--backfill` measures N older commits |
+| `pflow trends [<dir>...] [--projects] [--backfill N] [--last N] [--json] [-o file]` | how errors, warnings, duplication, complexity, false properties, coverage, single-author hotspots and coupled files across packages moved over the runs; `--projects` adds the owner's other projects, `--backfill` measures N older commits |
 | `pflow bench <dir>... [--labels feedback.json]... [--fail-on-labels] [-o file] [--json]` | how often the counterexamples are real: every one is replayed on the code, and the share confirmed is counted per rule; `--labels` adds, per rule, the findings people answered as false positives that are still reported |
 | `pflow feedback <owner/repo> [-o provenflow-feedback.json] [--max N]` | the verdicts given in replies to review comments (false positive, fixed, declined), kept in a file that reviews read: answered false positives are not commented on again, and rules answered mostly so, for the current minor version, go to the summary |
 | `pflow baseline <dir> [--update]` | accept today's findings (`provenflow-baseline.json`): only new ones fail; `--update` only removes |

@@ -15,7 +15,7 @@ What `pflow extract` and the editor's Code base review check, entry by entry. Se
 | [Command](#command) | pattern | `command-missing-undo` | on |
 | [Facade](#facade) | pattern | `facade-bypassed` | on |
 | [DRY: Don't Repeat Yourself](#dry-dont-repeat-yourself) | principle | `duplicated-code`, `similar-function`, `copied-internals` | on |
-| [Orthogonality](#orthogonality) | principle | `layer-violation`, `layer-cycle` | on |
+| [Orthogonality](#orthogonality) | principle | `layer-violation`, `layer-cycle`, `change-coupling` | on |
 | [Law of Demeter](#law-of-demeter) | principle | `train-wreck` | on |
 | [Tell, Don't Ask](#tell-dont-ask) | principle | `oop-mutates-foreign-object` | on |
 | [No Global Data](#no-global-data) | principle | `fp-mutable-global`, `oop-mutable-global` | on |
@@ -464,7 +464,7 @@ After:
 export function price(...) { ... } // returns a value; the UI decides how to show it
 ```
 
-**What ProvenFlow checks.** Checks every import against the layers declared in provenflow.config.json, and reports cycles between layers. Rules: `layer-violation`, `layer-cycle`.
+**What ProvenFlow checks.** Checks every import against the layers declared in provenflow.config.json, and reports cycles between layers. From the git history, reports files in different layers or packages that keep changing in the same commits with no import between them (change coupling): a dependency the code does not show. Rules: `layer-violation`, `layer-cycle`, `change-coupling`.
 
 **Sources.** [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 10: Orthogonality. Related: [Law of Demeter](#law-of-demeter), [Cyclic Dependency](#cyclic-dependency), [Facade](#facade).
 

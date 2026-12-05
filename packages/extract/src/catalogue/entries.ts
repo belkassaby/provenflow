@@ -261,8 +261,8 @@ export const PATTERNS_CATALOGUE: Practice[] = [
             before: `// packages/core/src/prices.ts\nimport { showToast } from '../../ui/src/toast'; // core now depends on the UI\n`,
             after: `// packages/core/src/prices.ts\nexport function price(...) { ... } // returns a value; the UI decides how to show it\n`
         },
-        checks: 'Checks every import against the layers declared in provenflow.config.json, and reports cycles between layers.',
-        rules: ['layer-violation', 'layer-cycle'],
+        checks: 'Checks every import against the layers declared in provenflow.config.json, and reports cycles between layers. From the git history, reports files in different layers or packages that keep changing in the same commits with no import between them (change coupling): a dependency the code does not show.',
+        rules: ['layer-violation', 'layer-cycle', 'change-coupling'],
         sources: [pragmatic('Topic 10: Orthogonality')],
         related: ['law-of-demeter', 'cyclic-dependency', 'facade'],
         selected: true

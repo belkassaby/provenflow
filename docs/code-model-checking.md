@@ -321,6 +321,9 @@ by the layers of the config (by default, by top-level package).
 - **`import-cycle`** (warning): files importing each other in a cycle. Type-only imports don't
   count.
 - **`facade-bypassed`** (warning): a deep import into another package, instead of its entry.
+- **`change-coupling`** (info): two files in different layers or packages that keep changing in the
+  same commits, with no import between them: a dependency the code does not show. It comes from the
+  git history; see [Ownership and change coupling](#ownership-and-change-coupling).
 
 ### Paradigm
 
@@ -580,6 +583,46 @@ Outside a git repository, or with `"hotspots": false`, it lists the most complex
 ```json
 "hotspots": { "months": 6 }
 ```
+
+### Ownership and change coupling
+
+The same `git log` as the hotspots (merge commits left out) says who knows the code and which files
+depend on each other. Both are on in a git repository; report.md shows them in an **Ownership** and a
+**Change coupling** section, and report.json has them under `quality.metrics.ownership` and
+`quality.metrics.coupling`.
+
+**Ownership.** For each file and each part (a layer of the config, else a package root, else the top
+folder): the commits of the period, the number of authors, the main author and their share of the
+commits. Authors are told apart by email, after the repository's `.mailmap`; names are shown as git
+shows them, or as "author 1", "author 2"... (by number of commits) with `"anonymous": true`. Two
+lists point at knowledge at risk:
+
+- **Hotspots only one author changed** (bus factor 1): pair on them or review them with someone else.
+- **Files of authors who left**: files at least half of whose commits were made by authors with no
+  commit in the last `inactiveMonths` (default 3). Whoever changes them next should get to know them
+  first.
+
+**Change coupling.** Pairs of source files changed in the same commits: at least `minCommits` shared
+commits (default 5), in at least `minConfidence` of their changes (default 0.5: shared commits over
+the mean of both files' commits, as CodeScene and code-maat measure it). Commits of more than
+`maxFiles` files (default 50: mass renames, reformatting) are left out, and so are test files. A pair
+whose files are in different layers or packages, with no import between them (importing a package's
+entry counts), is a `change-coupling` finding (info, or `"severity": "warning"`): the two must agree
+on something the code does not show, such as a rule, a data format or an HTTP API. The other pairs
+are listed in the report. Coupling within a part is usually cohesion.
+
+```json
+"hotspots": {
+  "months": 12,
+  "ownership": { "inactiveMonths": 3, "anonymous": false },
+  "coupling": { "minCommits": 5, "minConfidence": 0.5, "maxFiles": 50, "severity": "info" }
+}
+```
+
+`"ownership": false` or `"coupling": false` turns one off; `"hotspots": false` turns off all three.
+The history is read for `pflow extract` and the editor's analysis, not for the copies a review or a
+proposed change is checked on. `pflow trends` follows three of these measures: hotspots with one
+author, files mostly by authors who left, and coupled files across parts.
 
 ### Naming conventions
 
@@ -916,7 +959,9 @@ cycles and paradigm profiles.
   false` turns off the dependency check.
 - `coverage.reports` lists the coverage reports to read; `mutation` sets the test command and the
   number of mutants.
-- `hotspots.months` is how much git history weighs the hotspots (`false`: none);
+- `hotspots.months` is how much git history weighs the hotspots (`false`: none), and
+  `hotspots.ownership` and `hotspots.coupling` set (or turn off) [ownership and change
+  coupling](#ownership-and-change-coupling);
   `advisories` turns on the OSV check, lists private package names never sent and sets the licence
   policy (`licenses`); `history` is
   where each run's measures go (`false`: nowhere); `c4.model` is the C4 model compared with the code
@@ -1372,7 +1417,9 @@ request exists (recipes in `examples/ci/`):
 Each `pflow extract`, and each analysis in the editor, adds a line of measures to the code base's
 history (`.provenflow/history.jsonl`, or the config's `"history": "path"`; `false` or `--no-history`
 keeps none): the date and commit, errors, warnings and notes, findings per category, duplicated
-code, complexity, false properties and coverage. report.md shows how they moved in a **Trends**
+code, complexity, false properties, coverage and, from the git history, the hotspots only one author
+changed, the files mostly by authors who left and the coupled files across parts. report.md shows how
+they moved in a **Trends**
 section, and so does:
 
 ```sh

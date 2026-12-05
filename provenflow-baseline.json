@@ -34,6 +34,48 @@
       "message": "current reaches through 3 objects in `this.view.b.state.doc.toString()` (b → state → doc): it depends on the structure of objects it does not own, so a change in any of them breaks it."
     },
     {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/code-import/code-import.ts and packages/server/src/app.ts",
+      "file": "packages/app/src/app/code-import/code-import.ts",
+      "count": 1,
+      "message": "packages/app/src/app/code-import/code-import.ts (app) and packages/server/src/app.ts (server) changed together in 10 commits over the last 12 months (69% of their changes), though they are in differen"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/code-import/code-import.ts and packages/extract/src/report.ts",
+      "file": "packages/app/src/app/code-import/code-import.ts",
+      "count": 1,
+      "message": "packages/app/src/app/code-import/code-import.ts (app) and packages/extract/src/report.ts (extract) changed together in 6 commits over the last 12 months (60% of their changes), though they are in diff"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/code-import/code-import.ts and packages/extract/src/models.ts",
+      "file": "packages/app/src/app/code-import/code-import.ts",
+      "count": 1,
+      "message": "packages/app/src/app/code-import/code-import.ts (app) and packages/extract/src/models.ts (extract) changed together in 6 commits over the last 12 months (60% of their changes), though they are in diff"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/code-import/code-import.ts and packages/extract/src/llm.ts",
+      "file": "packages/app/src/app/code-import/code-import.ts",
+      "count": 1,
+      "message": "packages/app/src/app/code-import/code-import.ts (app) and packages/extract/src/llm.ts (extract) changed together in 6 commits over the last 12 months (55% of their changes), though they are in differe"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/code-import/code-import.ts and packages/extract/src/index.ts",
+      "file": "packages/app/src/app/code-import/code-import.ts",
+      "count": 1,
+      "message": "packages/app/src/app/code-import/code-import.ts (app) and packages/extract/src/index.ts (extract) changed together in 10 commits over the last 12 months (71% of their changes), though they are in diff"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/code-import/code-import.ts and packages/extract/src/fixes.ts",
+      "file": "packages/app/src/app/code-import/code-import.ts",
+      "count": 1,
+      "message": "packages/app/src/app/code-import/code-import.ts (app) and packages/extract/src/fixes.ts (extract) changed together in 8 commits over the last 12 months (70% of their changes), though they are in diffe"
+    },
+    {
       "rule": "cognitive-complexity",
       "subject": "applyAll",
       "file": "packages/app/src/app/code-import/code-import.ts",
@@ -154,6 +196,34 @@
       "message": "parse takes the boolean flag `updateModel`: a call like parse(…, true) does not say what true means, and the function does two things."
     },
     {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/help-dialog/walkthroughs.ts and packages/server/src/app.ts",
+      "file": "packages/app/src/app/help-dialog/walkthroughs.ts",
+      "count": 1,
+      "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/server/src/app.ts (server) changed together in 8 commits over the last 12 months (53% of their changes), though they are in differen"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/help-dialog/walkthroughs.ts and packages/extract/src/llm.ts",
+      "file": "packages/app/src/app/help-dialog/walkthroughs.ts",
+      "count": 1,
+      "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/extract/src/llm.ts (extract) changed together in 6 commits over the last 12 months (52% of their changes), though they are in differ"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/help-dialog/walkthroughs.ts and packages/extract/src/index.ts",
+      "file": "packages/app/src/app/help-dialog/walkthroughs.ts",
+      "count": 1,
+      "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/extract/src/index.ts (extract) changed together in 8 commits over the last 12 months (55% of their changes), though they are in diff"
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/app/src/app/help-dialog/walkthroughs.ts and packages/extract/src/fixes.ts",
+      "file": "packages/app/src/app/help-dialog/walkthroughs.ts",
+      "count": 1,
+      "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/extract/src/fixes.ts (extract) changed together in 6 commits over the last 12 months (50% of their changes), though they are in diff"
+    },
+    {
       "rule": "cognitive-complexity",
       "subject": "token",
       "file": "packages/app/src/app/text-editor/pflow-language.ts",
@@ -229,6 +299,13 @@
       "file": "packages/extract/src/compare.ts",
       "count": 1,
       "message": "change takes the boolean flag `lowerIsBetter`: a call like change(…, true) does not say what true means, and the function does two things."
+    },
+    {
+      "rule": "change-coupling",
+      "subject": "packages/extract/src/fixes.ts and packages/server/src/app.ts",
+      "file": "packages/extract/src/fixes.ts",
+      "count": 1,
+      "message": "packages/extract/src/fixes.ts (extract) and packages/server/src/app.ts (server) changed together in 6 commits over the last 12 months (50% of their changes), though they are in different parts and nei"
     },
     {
       "rule": "cognitive-complexity",
