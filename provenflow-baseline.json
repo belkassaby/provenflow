@@ -294,13 +294,6 @@
       "message": "option takes the boolean flags `value`, `defaultOn`: a call like option(…, true) does not say what true means, and the function does two things."
     },
     {
-      "rule": "flag-argument",
-      "subject": "change",
-      "file": "packages/extract/src/compare.ts",
-      "count": 1,
-      "message": "change takes the boolean flag `lowerIsBetter`: a call like change(…, true) does not say what true means, and the function does two things."
-    },
-    {
       "rule": "change-coupling",
       "subject": "packages/extract/src/fixes.ts and packages/server/src/app.ts",
       "file": "packages/extract/src/fixes.ts",
@@ -1064,13 +1057,6 @@
     },
     {
       "rule": "flag-argument",
-      "subject": "addImport",
-      "file": "packages/extract/src/typescript-shapes.ts",
-      "count": 1,
-      "message": "addImport takes the boolean flag `typeOnly`: a call like addImport(…, true) does not say what true means, and the function does two things."
-    },
-    {
-      "rule": "flag-argument",
       "subject": "methodFact",
       "file": "packages/extract/src/typescript-shapes.ts",
       "count": 1,
@@ -1353,24 +1339,10 @@
     },
     {
       "rule": "flag-argument",
-      "subject": "bounded",
-      "file": "packages/language/src/probabilistic.ts",
-      "count": 1,
-      "message": "bounded takes the boolean flag `target`: a call like bounded(…, true) does not say what true means, and the function does two things."
-    },
-    {
-      "rule": "flag-argument",
       "subject": "expected",
       "file": "packages/language/src/probabilistic.ts",
       "count": 1,
       "message": "expected takes the boolean flag `target`: a call like expected(…, true) does not say what true means, and the function does two things."
-    },
-    {
-      "rule": "flag-argument",
-      "subject": "reachability",
-      "file": "packages/language/src/probabilistic.ts",
-      "count": 1,
-      "message": "reachability takes the boolean flag `target`: a call like reachability(…, true) does not say what true means, and the function does two things."
     },
     {
       "rule": "long-function",
@@ -1394,13 +1366,6 @@
       "count": 1,
       "measure": 48,
       "message": "generatePython has a Cognitive Complexity of 48 (limit 15; cyclomatic 41, nesting 2): it is hard to read and to test."
-    },
-    {
-      "rule": "flag-argument",
-      "subject": "slot",
-      "file": "packages/language/src/python-generator.ts",
-      "count": 1,
-      "message": "slot takes the boolean flag `init`: a call like slot(…, true) does not say what true means, and the function does two things."
     },
     {
       "rule": "long-function",

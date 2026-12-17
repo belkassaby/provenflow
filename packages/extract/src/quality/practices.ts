@@ -6,7 +6,8 @@
  *  - commented-out-code: code left behind in comments (Topic 3, Software Entropy);
  *  - train-wreck: a chain reaching through several objects (Topic 28, Decoupling: the Law of Demeter);
  *  - flag-argument: a boolean parameter choosing what a function does (Fowler, FlagArgument), except
- *    in overrides, whose parameters the base type chose;
+ *    in overrides, whose parameters the base type chose, and in functions that every call found in
+ *    the project passes a variable (`track(id, reverse)`), where the call already says what it means;
  *  - magic-number: a number in the logic with no name saying what it is.
  *
  * They are heuristics on tokens and lines, reported as notes, once per place. Each finding names its
@@ -30,13 +31,14 @@ export function practiceFindings(sources: PracticeSource[], functions: FunctionF
         byFile.get(f.loc.file)!.push(f);
     }
     const findings: Finding[] = [];
+    const calls = flagCalls(sources, functions);
     for (const source of sources) {
         const owner = innermostFunctions(byFile.get(source.file) ?? []);
         // A finding of the file is about the function around it, when there is one.
         const subject = (line: number) => (owner.has(line) ? functionLabel(owner.get(line)!) : source.file);
         findings.push(...emptyCatches(source, subject), ...commentedOutCode(source, subject));
         for (const [fn, tokens] of tokensByFunction(source.tokens, owner)) {
-            findings.push(...trainWrecks(fn, tokens), ...magicNumbers(fn, tokens), ...flagArguments(fn, source.text));
+            findings.push(...trainWrecks(fn, tokens), ...magicNumbers(fn, tokens), ...flagArguments(fn, source.text, calls));
         }
     }
     return findings;
@@ -343,6 +345,50 @@ function magicNumbers(fn: FunctionFact, tokens: Token[]): Finding[] {
 
 // ----------------------------------------------------------- flag arguments
 
+/** The names called somewhere in the project, and those called with a literal `true` or `false` argument. */
+interface FlagCalls {
+    called: Set<string>;
+    literal: Set<string>;
+}
+
+const BOOLEAN_LITERAL = /^(?:true|false|True|False)$/;
+const DECLARING = /^(?:function|def|fun|func|fn|void|bool|boolean)$/;
+
+/**
+ * Every `name(...)` that is a call, not a declaration: not on a line declaring a function of that
+ * name, not after `function`/`def`/a return type, and without `name: Type` among its arguments.
+ */
+function flagCalls(sources: PracticeSource[], functions: FunctionFact[]): FlagCalls {
+    const declared = new Set(functions.map(f => `${f.loc.file}:${f.loc.line}:${f.name}`));
+    const calls: FlagCalls = { called: new Set(), literal: new Set() };
+    for (const source of sources) {
+        const t = source.tokens;
+        for (let i = 1; i < t.length - 1; i++) {
+            if (t[i].kind !== 'id' || t[i + 1].text !== '(' || DECLARING.test(t[i - 1].text) || declared.has(`${source.file}:${t[i].line}:${t[i].text}`)) continue;
+            const args = callArguments(t, i + 1);
+            if (!args || args.some(a => a.some(x => x.text === ':'))) continue;
+            calls.called.add(t[i].text);
+            if (args.some(a => a.length === 1 && BOOLEAN_LITERAL.test(a[0].text))) calls.literal.add(t[i].text);
+        }
+    }
+    return calls;
+}
+
+/** The top-level arguments of the call whose `(` is at `open`, each as its tokens; undefined if it does not close. */
+function callArguments(tokens: Token[], open: number): Token[][] | undefined {
+    const args: Token[][] = [[]];
+    let depth = 0;
+    for (let i = open; i < tokens.length; i++) {
+        const x = tokens[i].text;
+        if (x === '(' || x === '[' || x === '{') depth++;
+        else if (x === ')' || x === ']' || x === '}') depth--;
+        if (depth === 0) return args.filter(a => a.length > 0);
+        if (depth === 1 && x === ',') args.push([]);
+        else if (i > open) args[args.length - 1].push(tokens[i]);
+    }
+    return undefined;
+}
+
 /** `name: boolean` (TypeScript, Python, Kotlin, Swift, Scala, Rust), `boolean name` (Java, C#, C, C++), `name bool` (Go). */
 const FLAG_PARAMS = [/(?:^|,)\s*(?:(?:readonly|private|public|protected|val|var)\s+)?_?\s*(\w+)\??\s*:\s*(?:boolean|bool|Bool|Boolean)\b/g, /\b(?:boolean|bool|Boolean)\s+(\w+)\s*(?:[,=]|$)/g, /(?:^|,)\s*(\w+)\s+bool\b/g];
 /** Setters, toggles and predicates take a boolean by nature; constructors configure. */
@@ -384,8 +430,9 @@ function overrides(text: string, line: number): boolean {
     return false;
 }
 
-function flagArguments(fn: FunctionFact, text: string): Finding[] {
+function flagArguments(fn: FunctionFact, text: string, calls: FlagCalls): Finding[] {
     if (FLAG_EXEMPT.test(fn.name.charAt(0).toLowerCase() + fn.name.slice(1)) || fn.params === 0 || overrides(text, fn.loc.line)) return [];
+    if (calls.called.has(fn.name) && !calls.literal.has(fn.name)) return [];
     const params = parameterList(text, fn.loc.line);
     if (!params) return [];
     const flags = [...new Set(FLAG_PARAMS.flatMap(p => [...params.matchAll(p)].map(m => m[1])))].filter(n => !['self', 'this'].includes(n));
