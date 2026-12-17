@@ -150,7 +150,9 @@ export interface ReviewConfig {
     feedback?: string | false;
     /** A rule whose answered findings were real less often than this (0 to 1, default 0.5) goes to the summary instead of inline comments. */
     minPrecision?: number;
-    /** Answers (fixed or false positive) a rule needs before its precision counts (default 5). */
+    /** A rule whose real answered findings (fixed or set aside) were fixed less often than this (0 to 1, default 0.5) goes to the summary. */
+    minFixed?: number;
+    /** Answers a rule needs before its precision (fixed or false positive) or its fixed share (fixed or set aside) counts (default 5). */
     minAnswers?: number;
     /** Where a rule's findings go, whatever the verdicts say. */
     rules?: Record<string, 'inline' | 'summary'>;
