@@ -14,9 +14,12 @@ import { STANDARDS } from './standards.js';
 
 type Shape = NamingStyle | 'lower' | 'upper' | 'mixed';
 
-/** The shape of a name, once leading/trailing underscores and sigils are removed. */
+/**
+ * The shape of a name, once leading/trailing underscores and sigils are removed: a trailing `$` is
+ * the RxJS mark of an observable (`changes$`), not part of the style.
+ */
 export function shapeOf(raw: string): Shape | undefined {
-    const name = raw.replace(/^[_$@]+|_+$/g, '').replace(/[?!=]$/, '');
+    const name = raw.replace(/^[_$@]+|[_$]+$/g, '').replace(/[?!=]$/, '');
     if (!name || !/^[A-Za-z]/.test(name)) return undefined;
     if (/^[a-z][a-z0-9]*$/.test(name)) return 'lower';
     if (/^[A-Z][A-Z0-9]*$/.test(name)) return 'upper';

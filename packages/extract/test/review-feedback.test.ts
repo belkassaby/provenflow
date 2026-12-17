@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { classifyReply, commentVersion, ignoreEntry, labelRows, labelsFromComments, mergeFeedback, placeFindings, placementMarkdown, PROVENFLOW_VERSION, rulePrecision, sameMinor, versionMarker, type Finding, type ReviewFeedback, type ReviewLabel } from '../src/index.js';
+import { classifyReply, commentVersion, ignoreEntry, labelRows, labelsFromComments, mergeFeedback, placeFindings, placementMarkdown, PROVENFLOW_VERSION, rulePrecision, sameMinor, THUMBS_DOWN_REPLY, versionMarker, type Finding, type ReviewFeedback, type ReviewLabel } from '../src/index.js';
 
 describe('review feedback', () => {
     it('reads the verdict from the first sentence of a reply', () => {
@@ -28,6 +28,21 @@ describe('review feedback', () => {
             7
         );
         expect(labels).toEqual([{ key: 'resource-leak|A subscription this.sub|src/a.ts', rule: 'resource-leak', verdict: 'false-positive', reply: 'Not a leak: Angular calls ngOnInit once per instance.', pull: 7, url: 'https://github.com/o/r/pull/7#discussion_r3', version: '0.2.1' }]);
+    });
+
+    it('labels a finding answered only with 👎 as a false positive, and lets a reply take precedence', () => {
+        const marker = (subject: string) => `**ℹ️ flag-argument** · ${subject}\n\n<!-- provenflow:flag-argument|${subject}|src/a.ts --> <!-- provenflow-version:0.3.0 -->`;
+        const labels = labelsFromComments(
+            [
+                { id: 1, body: marker('run'), reactions: { '-1': 1 }, html_url: 'u1' },
+                { id: 2, body: marker('track'), reactions: { '-1': 2 } },
+                { id: 3, in_reply_to_id: 2, body: 'Fixed in abc1234: split into two functions.', created_at: '2026-01-02' },
+                { id: 4, body: marker('decode'), reactions: {} }
+            ],
+            9
+        );
+        expect(labels.map(l => `${l.key}:${l.verdict}`)).toEqual(['flag-argument|track|src/a.ts:fixed', 'flag-argument|run|src/a.ts:false-positive']);
+        expect(labels[1]).toMatchObject({ reply: THUMBS_DOWN_REPLY, pull: 9, url: 'u1', version: '0.3.0' });
     });
 
     it('keeps the labels already in the file (corrected by hand) and adds the new ones', () => {
@@ -87,6 +102,22 @@ describe('review placement', () => {
         const placed = placeFindings([at('resource-leak', 'Z'), at('resource-leak', 'B')], feedback, {}, '0.2.1');
         expect(placed.inline.map(f => f.subject)).toEqual(['Z']);
         expect(placed.summary.map(s => s.reason)).toEqual(['answered as a false positive in #3']);
+    });
+
+    it('sends a rule to the summary when people set most of its real findings aside', () => {
+        const feedback: ReviewFeedback = {
+            repository: 'o/r',
+            labels: [
+                ...['A', 'B', 'C', 'D'].map(s => label('many-parameters', 'declined', s)),
+                label('many-parameters', 'fixed', 'E'),
+                ...['F', 'G', 'H'].map(s => label('long-function', 'fixed', s)),
+                ...['I', 'J'].map(s => label('long-function', 'declined', s))
+            ]
+        };
+        const placed = placeFindings([at('many-parameters', 'Z'), at('long-function', 'f')], feedback, {}, '0.2.3');
+        expect(placed.inline.map(f => f.rule)).toEqual(['long-function']);
+        expect(placed.summary.map(s => s.reason)).toEqual(['many-parameters: 20% of its real findings answered in this version were fixed, the rest set aside']);
+        expect(placeFindings([at('many-parameters', 'Z')], feedback, { minFixed: 0.2 }, '0.2.3').inline).toHaveLength(1);
     });
 
     it('lets the config place a rule whatever the answers say', () => {

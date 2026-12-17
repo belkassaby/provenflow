@@ -512,3 +512,44 @@ export class WandTool {
         expect(of(list, ['singleton-bypassed'], 'SamSessionService')).toEqual([]);
     });
 });
+
+describe('listeners on elements the class creates', () => {
+    it('a listener on a button the class makes is released with the button', async () => {
+        const list = await findings({
+            'dialog.ts': `const el = (tag: string, text: string): HTMLElement => {
+    const e = document.createElement(tag);
+    e.textContent = text;
+    return e;
+};
+export class CancelDialog {
+    private cancelButton!: HTMLButtonElement;
+    private closeButton = document.createElement('button');
+    constructor(private readonly host: HTMLElement, private readonly cancel: () => void) {}
+    render(): void {
+        this.cancelButton = el('button', 'Cancel') as HTMLButtonElement;
+        this.cancelButton.addEventListener('click', () => this.cancel());
+        this.closeButton.addEventListener('click', () => this.cancel());
+        this.host.append(this.cancelButton, this.closeButton);
+    }
+}
+`
+        });
+        expect(of(list, LEAK_RULES, 'CancelDialog')).toEqual([]);
+    });
+
+    it('still finds a listener on an element passed in', async () => {
+        const list = await findings({
+            'tracker.ts': `export class ClickTracker {
+    private target: HTMLElement;
+    constructor(target: HTMLElement, private readonly count: () => void) {
+        this.target = target;
+    }
+    start(): void {
+        this.target.addEventListener('click', () => this.count());
+    }
+}
+`
+        });
+        expect(of(list, LEAK_RULES, 'ClickTracker')).toHaveLength(1);
+    });
+});

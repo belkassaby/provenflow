@@ -76,6 +76,45 @@ describe('bug rules', () => {
         expect(tsRules(good)).not.toContain(rule);
     });
 
+    describe('commit-after-cancel', () => {
+        const found = (code: string) => typescriptBugs('a.ts', code).filter(b => b.rule === 'commit-after-cancel');
+        const BAD = `
+class Segmenter {
+    run(viz: Viz) {
+        return this.session.withRun(async (session, signal) => {
+            const frame = await this.read();
+            signal.throwIfAborted();
+            const out = await session.autoSegment(frame);
+            const added = new Map<number, Region[]>();
+            added.set(0, regionsOf(out));
+            commitSlices(viz, added);
+            return added.size;
+        });
+    }
+}`;
+
+        it('finds a write after an await that follows the last check, once per function', () => {
+            const [bug, ...more] = found(BAD);
+            expect(more).toEqual([]);
+            expect(bug.line).toBe(10);
+            expect(bug.code).toBe('commitSlices(viz, added); (after the await at line 7)');
+        });
+
+        it('finds a field set and a write call on another object, and one after a loop of awaits', () => {
+            expect(found('async function f(s: AbortSignal) { if (s.aborted) return; const r = await load(); this.result = r; }')).toHaveLength(1);
+            expect(found('async function f(token: Token) { for (const p of parts) { if (token.isCancellationRequested) return; await send(p); } store.addAll(parts); }')).toHaveLength(1);
+        });
+
+        it('stays quiet when the check comes after the last await, in functions that never check, and for cleanup', () => {
+            expect(found(BAD.replace('            commitSlices', '            signal.throwIfAborted();\n            commitSlices'))).toEqual([]);
+            expect(found('async function f(s: AbortSignal) { const r = await load(); if (!s.aborted) this.store.setRegions(r); }')).toEqual([]);
+            expect(found('async function f() { const r = await load(); this.store.setRegions(r); }')).toEqual([]);
+            expect(found('async function f(s: AbortSignal) { s.throwIfAborted(); try { this.result = await load(); } finally { this.busy = false; this.store.clear(); } }')).toEqual([]);
+            expect(found('async function f(s: AbortSignal) { s.throwIfAborted(); const r = await load(); this.busy = false; const list: number[] = []; list.push(r); }')).toEqual([]);
+            expect(found('async function f(s: AbortSignal) { s.throwIfAborted(); await load(); this.status$.next("done"); queue.then(() => this.store.setRegions([])); }')).toEqual([]);
+        });
+    });
+
     it.each(PYTHON)('Python: %s', (rule, bad, good) => {
         expect(pyRules(bad)).toContain(rule);
         expect(pyRules(good)).not.toContain(rule);

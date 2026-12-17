@@ -272,7 +272,11 @@ What the model knows about the code and the framework, so that it does not repor
   `this.end()` is called;
 - **listeners kept in a collection** (`this.listeners.push([type, listener])`) are not lost when
   more are added;
-- **timeouts**: a pending `setTimeout` of an object without a lifecycle fires once and is gone.
+- **timeouts**: a pending `setTimeout` of an object without a lifecycle fires once and is gone;
+- **elements the class creates**: a listener on a field that only ever holds a DOM element the class
+  made itself (`this.button = document.createElement('button')`, or any call when the field or the
+  assignment's `as` has an element type, `HTMLButtonElement`) goes with the element. A field given
+  an element from outside (a parameter) is still followed.
 
 ### Design patterns
 
@@ -413,6 +417,12 @@ When Semgrep or CodeQL report the same kind of problem on the same line (`semgre
 `codeql:py/sql-injection`...), their finding is left out: the taint finding carries the whole path.
 Their findings on other lines, and of other kinds, stay. So do theirs when the taint finding is
 ignored (`ignore`) or not selected (`checks`): only a taint finding that is reported hides theirs.
+
+Their markup findings (`innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`) are also left
+out when the value written can only be the code's own text: literals, templates of constants, and
+`const`s of the function, the module or a module of the project it imports, whatever the key read
+from a constant table (`el.innerHTML = MODEL_INFO[id] ?? ''`, with `MODEL_INFO` an object of literal
+strings). A parameter, a `let`, a call or a field keeps the finding.
 
 `"security": { "taint": false }` turns the analysis off. Limits: data does not flow across files (a
 handler in one module calling a helper in another is not followed), nor through fields set in one
@@ -777,7 +787,8 @@ and kind of name. The expected style is, in order:
 3. the language's style guide.
 
 `naming-convention` findings are notes, with the name rewritten in the expected style (`parse_order_line`
-→ `parseOrderLine`). The conventions applied are listed in report.md.
+→ `parseOrderLine`). Leading and trailing underscores and sigils do not count, nor the trailing `$`
+that RxJS code gives observables (`changes$` is camelCase). The conventions applied are listed in report.md.
 
 ### Dependencies
 
@@ -957,7 +968,7 @@ added with the catalogue are found in the text of the code, in every supported l
 | `empty-catch` | Dead Programs Tell No Lies | warning | `catch {}`, `except: pass`, `rescue` with no body, `if err != nil {}`; a block holding a comment is taken as deliberate | rethrows (`raise` in Python), for review |
 | `commented-out-code` | Commented-Out Code | info | runs of `//` or `#` comments that read as code (not prose, not doc comments, not text in strings) | deletes the lines |
 | `train-wreck` | Law of Demeter | info | a chain reaching through 3 objects or more (`order.customer.address.country.zone()`), apart from fluent calls and namespaces | |
-| `flag-argument` | Flag Argument | info | a boolean parameter, apart from setters, toggles, predicates and constructors | |
+| `flag-argument` | Flag Argument | info | a boolean parameter, apart from setters, toggles, predicates, constructors and overrides, and functions that every call found in the project passes a variable or a named argument (`track(id, reverse)`, `run(job, dry_run=True)`) | |
 | `magic-number` | Magic Number | info | numbers not named where they appear (off by default) | |
 
 The rules for common bugs and unsafe API calls in TypeScript, JavaScript and Python have their own
@@ -1005,6 +1016,7 @@ entry, so `checks` selects them by entry.
 
 | rule | entry | severity | language | when | automatic fix |
 | --- | --- | --- | --- | --- | --- |
+| `commit-after-cancel` | Recheck Cancellation After Await | warning | TS/JS | in an async function that checks for cancellation (`.aborted`, `.throwIfAborted()`, `.isCancellationRequested`), a write outside the function (a field or outer variable set to a computed value, a call named `set…`, `add…`, `commit…`, `apply…`, `update…`, `remove…`, `push…` on one, or a free function so named) after an `await`, with no check since; `catch` and `finally` are cleanup; once per function | |
 | `floating-promise` | Await Every Promise | warning | TS/JS, typed | a call returning a promise, as a statement, without `await`, `return`, `void`, `.catch` or `.then(…, onRejected)` | |
 | `async-foreach` | Await Every Promise | warning | TS/JS | `forEach(async …)` | |
 | `async-promise-executor` | Await Every Promise | warning | TS/JS | `new Promise(async …)` | |
@@ -1143,7 +1155,7 @@ cycles and paradigm profiles.
   "mutation": { "test": "npm test", "max": 20 },
   "baseline": "provenflow-baseline.json",
   "agents": { "failOn": "warning", "requireTests": true },
-  "review": { "feedback": "provenflow-feedback.json", "minPrecision": 0.5, "minAnswers": 5, "rules": { "long-function": "inline" } },
+  "review": { "feedback": "provenflow-feedback.json", "minPrecision": 0.5, "minFixed": 0.5, "minAnswers": 5, "rules": { "long-function": "inline" } },
   "checks": { "skip": ["flag-argument"] },
   "security": { "secrets": true, "iac": true, "taint": true }
 }
@@ -1176,9 +1188,9 @@ cycles and paradigm profiles.
   (extra patterns that recognise an agent), and `traces` (where the Agent Trace records are, default
   `.agent-trace`).
 - `review` sets what a pull-request review comments on inline: the answers file (`feedback`,
-  `false` for none), the share of answered findings a rule needs to have been real (`minPrecision`,
-  after `minAnswers` answers), and `rules` placed `inline` or in the `summary` whatever the answers
-  say. See [Answers to reviews](#answers-to-reviews-pflow-feedback). `summary: true` adds the LLM's
+  `false` for none), the share of answered findings a rule needs to have been real (`minPrecision`),
+  the share of its real answered findings that must have been fixed (`minFixed`), both after
+  `minAnswers` answers, and `rules` placed `inline` or in the `summary` whatever the answers say. See [Answers to reviews](#answers-to-reviews-pflow-feedback). `summary: true` adds the LLM's
   summary of the change to the review (see [Summary of the change](#summary-of-the-change-written-by-an-llm)).
 - `checks` selects the entries of the [patterns and practices catalogue](#patterns-and-practices-the-catalogue)
   to check: `select` replaces the default selection, `skip` removes entries from it.
@@ -1473,6 +1485,11 @@ Each answered finding gets a verdict from the first sentence of its first reply:
 `unclear` ones and correct any verdict by hand: a later run adds new answers and keeps the ones
 already in the file.
 
+A 👎 on a review comment that nobody replied to is a `false-positive` answer too: the quickest way to
+say a finding is wrong. A reply takes precedence over the reaction. Answer under each comment (or
+react to it): a single comment answering the whole review is not tied to any finding, so it teaches
+the reviews nothing.
+
 Commit the file at the root of the code base. Reviews then use it:
 - a finding answered as a false positive is not commented on again, on any pull request: it is
   listed in the summary with a link to the answer;
@@ -1482,6 +1499,11 @@ Commit the file at the root of the code base. Reviews then use it:
   release that fixes a rule's false positives starts it again with a clean slate. Answers to
   comments written before 0.2.1 carry no version, so they never move a rule, but still keep their
   own finding out of inline comments;
+- a rule whose real findings (fixed or set aside, `declined`) were fixed less often than
+  `review.minFixed` (default 50%, after `review.minAnswers` of them) goes to the summary too: its
+  findings are true but the team does not act on them in a review (a long numeric kernel, a
+  parameter list that mirrors a reference implementation). Answers of the running minor version
+  only, as for precision;
 - `review.rules` places a rule whatever the answers say (`"inline"` or `"summary"`).
 
 On the pull request itself, a finding answered as a false positive is listed in the summary with the

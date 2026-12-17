@@ -83,8 +83,8 @@ describe('practice checks on the code', () => {
         expect(wreck.practice).toBe('law-of-demeter');
     });
 
-    it('finds boolean flag parameters, not setters', () => {
-        expect(byRule(all, 'flag-argument').map(f => f.subject).sort()).toEqual(['draw', 'render', 'run']);
+    it('finds boolean flag parameters, not setters nor functions only called with a variable', () => {
+        expect(byRule(all, 'flag-argument').map(f => f.subject).sort()).toEqual(['draw', 'render', 'run', 'scan', 'walk']);
     });
 
     it('finds unnamed numbers, not those given a name', () => {

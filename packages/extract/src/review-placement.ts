@@ -7,11 +7,12 @@
 import type { IgnoreRule, ReviewConfig } from './config.js';
 import { findingKey } from './incremental.js';
 import type { Finding } from './models.js';
-import { labelRows, rulePrecision, type ReviewFeedback, type ReviewLabel } from './review-feedback.js';
+import { fixedShare, labelRows, rulePrecision, type ReviewFeedback, type ReviewLabel } from './review-feedback.js';
 import { PROVENFLOW_VERSION, sameMinor } from './version.js';
 
 export const DEFAULT_MIN_PRECISION = 0.5;
 export const DEFAULT_MIN_ANSWERS = 5;
+export const DEFAULT_MIN_FIXED = 0.5;
 
 export interface Placement {
     inline: Finding[];
@@ -21,8 +22,8 @@ export interface Placement {
 
 /**
  * Inline unless the config says summary, the finding was answered as a false positive (by any
- * version), or its rule was mostly, in answers to findings of `version`'s minor version: a release
- * that fixes a rule's false positives starts it again with a clean slate.
+ * version), or its rule was mostly answered so, or its real findings mostly set aside, in answers to
+ * findings of `version`'s minor version: a release that changes a rule starts it again with a clean slate.
  */
 export function placeFindings(findings: Finding[], feedback: ReviewFeedback | undefined, config: ReviewConfig = {}, version = PROVENFLOW_VERSION): Placement {
     const disputed = new Map((feedback?.labels ?? []).filter(l => l.verdict === 'false-positive').map(l => [l.key, l]));
@@ -36,21 +37,28 @@ export function placeFindings(findings: Finding[], feedback: ReviewFeedback | un
     return placement;
 }
 
-function summaryReason(f: Finding, disputed: ReviewLabel | undefined, precision: number | undefined, config: ReviewConfig): string | undefined {
+function summaryReason(f: Finding, disputed: ReviewLabel | undefined, low: string | undefined, config: ReviewConfig): string | undefined {
     if (config.rules?.[f.rule] === 'inline') return undefined;
     if (config.rules?.[f.rule] === 'summary') return 'review.rules sends this rule to the summary';
     if (disputed) return `answered as a false positive${disputed.pull ? ` in #${disputed.pull}` : ''}${disputed.url ? ` ([reply](${disputed.url}))` : ''}`;
-    if (precision !== undefined) return `${f.rule}: ${Math.round(precision * 100)}% of its answered findings in this version were real`;
-    return undefined;
+    return low;
 }
 
-/** Rules whose answered findings were real less often than `minPrecision`, with their precision. */
-function lowPrecisionRules(labels: ReviewLabel[], config: ReviewConfig): Map<string, number> {
-    const low = new Map<string, number>();
-    const threshold = config.minPrecision ?? DEFAULT_MIN_PRECISION;
+/**
+ * Rules whose answered findings were real less often than `minPrecision`, or whose real findings
+ * were fixed less often than `minFixed`, with the reason they go to the summary.
+ */
+function lowPrecisionRules(labels: ReviewLabel[], config: ReviewConfig): Map<string, string> {
+    const low = new Map<string, string>();
+    const minAnswers = config.minAnswers ?? DEFAULT_MIN_ANSWERS;
     for (const row of labelRows(labels)) {
-        const precision = rulePrecision(row, config.minAnswers ?? DEFAULT_MIN_ANSWERS);
-        if (precision !== undefined && precision < threshold) low.set(row.rule, precision);
+        const precision = rulePrecision(row, minAnswers);
+        const fixed = fixedShare(row, minAnswers);
+        if (precision !== undefined && precision < (config.minPrecision ?? DEFAULT_MIN_PRECISION)) {
+            low.set(row.rule, `${row.rule}: ${Math.round(precision * 100)}% of its answered findings in this version were real`);
+        } else if (fixed !== undefined && fixed < (config.minFixed ?? DEFAULT_MIN_FIXED)) {
+            low.set(row.rule, `${row.rule}: ${Math.round(fixed * 100)}% of its real findings answered in this version were fixed, the rest set aside`);
+        }
     }
     return low;
 }

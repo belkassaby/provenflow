@@ -24,7 +24,7 @@ export class ResourceFacts {
             else if (name === 'clearInterval') [kind, op, handle] = ['interval', 'release', node.arguments[0] && text(node.arguments[0])];
             else if (name === 'setTimeout' && !receiver && this.storedHandle(node)?.startsWith('this.')) [kind, op] = ['timeout', 'acquire'];
             else if (name === 'clearTimeout') [kind, op, handle] = ['timeout', 'release', node.arguments[0] && text(node.arguments[0])];
-            else if ((name === 'addEventListener' || name === 'on' || name === 'addListener') && receiver && isLongLived(receiverText)) {
+            else if ((name === 'addEventListener' || name === 'on' || name === 'addListener') && receiver && this.longLivedTarget(receiver)) {
                 [kind, op] = ['listener', 'acquire'];
                 global = /^(window|document|globalThis|process)\b/.test(receiverText);
                 const fn = node.arguments[1];
@@ -34,7 +34,7 @@ export class ResourceFacts {
                 if (name === 'on' && /['"](close|exit)['"]/.test(node.arguments[0]?.getText(this.ctx.sf) ?? '') && this.isProcessHandle(receiverText)) {
                     [kind, op, handle] = ['process', 'release', receiverText];
                 }
-            } else if ((name === 'removeEventListener' || name === 'off' || name === 'removeListener') && receiver && isLongLived(receiverText)) {
+            } else if ((name === 'removeEventListener' || name === 'off' || name === 'removeListener') && receiver && this.longLivedTarget(receiver)) {
                 [kind, op, handle] = ['listener', 'release', `${receiverText}:${node.arguments[0] ? text(node.arguments[0]) : ''}`];
                 global = /^(window|document|globalThis|process)\b/.test(receiverText);
             } else if (name === 'subscribe' && receiver) {
@@ -135,6 +135,15 @@ export class ResourceFacts {
     }
 
     /** The variable or field a resource handle is stored in: `this.timer = setInterval(...)`, `const dir = await mkdtemp(...)`. */
+    /**
+     * A listener target that may outlive the listener's owner: window, document, process, a field of
+     * the class, a matchMedia query. A field holding a DOM element the class creates itself is not:
+     * the element, and its listeners, go when the class lets go of it.
+     */
+    private longLivedTarget(receiver: ts.Expression): boolean {
+        return isLongLived(receiver.getText(this.ctx.sf)) && !ownedElement(receiver);
+    }
+
     private storedHandle(node: ts.Node): string | undefined {
         let e: ts.Node = node;
         while (e.parent && (ts.isAwaitExpression(e.parent) || ts.isParenthesizedExpression(e.parent) || ts.isAsExpression(e.parent))) e = e.parent;
@@ -198,6 +207,60 @@ function isInFinally(node: ts.Node): boolean {
 }
 
 /** Event targets that outlive the code registering on them. */
+/** `document.createElement(...)`, `createElementNS(...)`. */
+const CREATE_ELEMENT = /(?:^|\.)createElement(?:NS)?$/;
+/** A DOM element type: `HTMLButtonElement`, `SVGSVGElement`, `Element`. */
+const ELEMENT_TYPE = /^(?:HTML\w*|SVG\w*)?Element$/;
+
+/**
+ * `this.button` where the class only ever assigns the field an element it makes itself: the result of
+ * `document.createElement`, or of any call when the field (or the assignment's `as`) has an element
+ * type. A field assigned a parameter or another object's element is shared, and stays long-lived.
+ */
+function ownedElement(receiver: ts.Expression): boolean {
+    if (!ts.isPropertyAccessExpression(receiver) || receiver.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+    const field = receiver.name.text;
+    let cls: ts.Node | undefined = receiver.parent;
+    while (cls && !ts.isClassLike(cls)) cls = cls.parent;
+    if (!cls || !ts.isClassLike(cls)) return false;
+    const declared = cls.members.find((m): m is ts.PropertyDeclaration => ts.isPropertyDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === field);
+    const elementField = !!declared?.type && ELEMENT_TYPE.test(declared.type.getText());
+    const values = fieldAssignments(cls, field);
+    if (declared?.initializer) values.push(declared.initializer);
+    return values.length > 0 && values.every(v => madeElement(v, elementField));
+}
+
+/** The values assigned to `this.<field>` anywhere in the class. */
+function fieldAssignments(cls: ts.ClassLikeDeclaration, field: string): ts.Expression[] {
+    const values: ts.Expression[] = [];
+    const visit = (n: ts.Node): void => {
+        if (
+            ts.isBinaryExpression(n) &&
+            n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(n.left) &&
+            n.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            n.left.name.text === field
+        ) {
+            values.push(n.right);
+        }
+        ts.forEachChild(n, visit);
+    };
+    ts.forEachChild(cls, visit);
+    return values;
+}
+
+/** The value is an element made here: `document.createElement(...)`, or a call typed as an element. */
+function madeElement(value: ts.Expression, elementField: boolean): boolean {
+    let asElement = elementField;
+    let e = value;
+    while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e)) {
+        if (ts.isAsExpression(e) && ELEMENT_TYPE.test(e.type.getText())) asElement = true;
+        e = e.expression;
+    }
+    if (!ts.isCallExpression(e)) return false;
+    return CREATE_ELEMENT.test(e.expression.getText()) || asElement;
+}
+
 function isLongLived(receiver: string): boolean {
     return /^(window|document|globalThis|process)\b/.test(receiver) || /^this\.\w+$/.test(receiver) || /matchMedia\(/.test(receiver);
 }

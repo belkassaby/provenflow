@@ -28,6 +28,7 @@ interface BugRule {
 }
 
 const AWAIT = 'await-every-promise';
+const RECHECK = 'recheck-cancellation-after-await';
 const SAFE_API = 'use-the-safe-api';
 const TRAP = 'language-trap';
 const COMPARISON = 'suspicious-comparison';
@@ -36,6 +37,12 @@ const CRASH = 'dead-programs-tell-no-lies';
 
 /** The rules, by id. */
 export const BUG_RULES: Record<string, BugRule> = {
+    'commit-after-cancel': {
+        practice: RECHECK,
+        severity: 'warning',
+        message: c => `\`${c}\` changes state after an await with no cancellation check since: the function checks for cancellation, so it can be cancelled while it waits, and a run cancelled during that wait still makes this change.`,
+        fix: 'Check again right before the write (signal.throwIfAborted(), or return when signal.aborted), after the last await; when several writes belong together, collect them and apply them all after that check.'
+    },
     'floating-promise': {
         practice: AWAIT,
         severity: 'warning',
