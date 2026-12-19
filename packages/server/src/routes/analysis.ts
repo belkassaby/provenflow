@@ -19,7 +19,9 @@
  * One change for one finding, checked like the automatic fixes (re-run of the analysis on the
  * changed files, build or type check on a copy). The folder is given as for /api/extract
  * (`path`, or `files` and `name`); its last run on this server is the reference.
- *   POST /api/fix { finding, llm }: the LLM implements the finding's suggested fix;
+ *   POST /api/fix { finding, llm, repairAttempts? }: the LLM implements the finding's suggested fix;
+ *       a change the checks reject goes back to it with its RepairFeedback (suggestedPatch.repair),
+ *       up to repairAttempts changes (default 3);
  *   POST /api/fix { finding, how: 'analysis' }: the fix the analysis makes itself (a verified quick
  *     fix), or a draft with the suggested fix as a comment where the code has to change;
  *   POST /api/verify-change { finding, changed: [{ file, after }] }: verifies the reviewer's version.
@@ -161,6 +163,7 @@ interface ChangeBody {
     how: string;
     changed: Array<{ file: string; after: string }>;
     analyzers: boolean;
+    repairAttempts: number;
 }
 
 /** What a single-change request asks for, checked. */
@@ -169,6 +172,8 @@ interface ChangeRequest {
     provider?: LlmProvider;
     byAnalysis: boolean;
     changed?: Array<{ file: string; after: string }>;
+    /** LLM changes to try, each rejected one repaired against its RepairFeedback. */
+    attempts?: number;
 }
 
 function changeRequest(ctx: ServerContext, kind: 'fix' | 'verify', body: Partial<Record<keyof ChangeBody, unknown>>): ChangeRequest {
@@ -182,7 +187,14 @@ function changeRequest(ctx: ServerContext, kind: 'fix' | 'verify', body: Partial
     if (body.how === 'analysis') return { finding, byAnalysis: true };
     const provider = providerOf(ctx, body.llm);
     if (!provider) throw new HttpError(400, "Provide 'llm' (anthropic:<model>, openai:<model> or ollama:<model>), or how: 'analysis' for the fix without an LLM.");
-    return { finding, provider, byAnalysis: false };
+    return { finding, provider, byAnalysis: false, attempts: attemptsOf(body.repairAttempts) };
+}
+
+/** `repairAttempts`: changes the LLM may try, each rejected one repaired against its feedback (default 3). */
+function attemptsOf(value: unknown): number | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10) throw new HttpError(400, "'repairAttempts' must be a whole number from 1 to 10.");
+    return value;
 }
 
 async function singleChange(ctx: ServerContext, kind: 'fix' | 'verify', req: Request, res: Response): Promise<void> {
@@ -211,7 +223,7 @@ async function singleChange(ctx: ServerContext, kind: 'fix' | 'verify', req: Req
 
 function makeChange(change: ChangeContext, asked: ChangeRequest, options: Parameters<typeof fixWithoutLlm>[2], onEvent: (e: ChangeEvent) => void) {
     if (asked.byAnalysis) return fixWithoutLlm(change, asked.finding, options, onEvent);
-    if (asked.provider) return fixWithLlm(change, asked.finding, logged(asked.provider, line => console.log(line), `fix ${asked.finding.rule} on ${asked.finding.subject}`), onEvent);
+    if (asked.provider) return fixWithLlm(change, asked.finding, logged(asked.provider, line => console.log(line), `fix ${asked.finding.rule} on ${asked.finding.subject}`), onEvent, asked.attempts);
     return verifyVersion(change, asked.finding, asked.changed!, 'your version', onEvent);
 }
 

@@ -37,7 +37,7 @@ const USAGE = `Usage:
 Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rust, Swift, Ruby, PHP, R):
   pflow extract <dir> [-o dir] [--config file] [--fail-on error|warning|info|none] [--fix]
                 [--checks id,id... | --skip id,id...]
-                [--llm anthropic:<model>|openai:<model>|ollama:<model>] [--llm-fixes N]
+                [--llm anthropic:<model>|openai:<model>|ollama:<model>] [--llm-fixes N] [--llm-repair-attempts N]
                 [--coverage report]... [--baseline file | --no-baseline] [--no-analyzers] [--no-confirm]
                 [--progress-json]  (each step as a "pflow-progress {json}" line on stderr, for IDEs)
                                                  verified models (state machines, resource lifecycles,

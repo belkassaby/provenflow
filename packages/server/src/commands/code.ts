@@ -63,6 +63,7 @@ export async function analysisOptions(values: Values, defaults: { analyzers: boo
         nuxmv: available,
         llm: values.llm ? logged(providerFromSpec(values.llm), line => console.error(line)) : undefined,
         llmFixes: Number(values['llm-fixes']),
+        llmRepairAttempts: repairAttempts(values['llm-repair-attempts']),
         quickFixes: values.fix ? 50 : 0,
         analyzers: values['no-analyzers'] ? false : values.analyzers || defaults.analyzers,
         confirm: !values['no-confirm'],
@@ -70,6 +71,14 @@ export async function analysisOptions(values: Values, defaults: { analyzers: boo
         osv: values.osv,
         onProgress: progressOutput(values)
     };
+}
+
+/** --llm-repair-attempts N: patches the LLM may try per finding (1 or more; default 3). */
+function repairAttempts(value: string | undefined): number | undefined {
+    if (value === undefined) return undefined;
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 1) throw new Error(`--llm-repair-attempts takes a whole number of 1 or more, not '${value}'.`);
+    return n;
 }
 
 export async function extractCommand(dir: string, values: Values): Promise<number> {

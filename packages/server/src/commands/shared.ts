@@ -19,6 +19,7 @@ export const OPTIONS = {
     'fail-on': { type: 'string', default: 'error' },
     llm: { type: 'string' },
     'llm-fixes': { type: 'string', default: '0' },
+    'llm-repair-attempts': { type: 'string' },
     fix: { type: 'boolean', default: false },
     quiet: { type: 'boolean', short: 'q', default: false },
     base: { type: 'string' },

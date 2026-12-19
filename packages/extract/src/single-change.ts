@@ -5,7 +5,8 @@
  * the finding must be gone and nothing new appear, and the project must still build.
  */
 import { findingKey, type PreviousRun } from './incremental.js';
-import { isApplied, lineDiff, quickFixes, readSafe, verifyProposals, type BuildCheck, type Proposal, type Rerun } from './fixes.js';
+import { isApplied, lineDiff, quickFixes, readSafe, verifyProposals, type BuildCheck, type Proposal, type Rerun, type RerunResult } from './fixes.js';
+import { DEFAULT_REPAIR_ATTEMPTS, patchFeedback, recordingRerun, repairLoop, type RepairFeedback } from './repair.js';
 import type { ProvenflowConfig } from './config.js';
 import type { Facts } from './ir.js';
 import { proposeFixFor, type LlmEvent, type LlmProvider, type LlmUsage } from './llm.js';
@@ -35,34 +36,60 @@ function current(ctx: ChangeContext, finding: Finding): Finding {
     return ctx.baseline.findings.find(f => findingKey(f) === findingKey(finding)) ?? finding;
 }
 
-async function verify(ctx: ChangeContext, finding: Finding, proposal: Proposal): Promise<Finding> {
+/** Verifies one proposal against the last run; also returns the analysis re-run, for the feedback of a rejected patch. */
+async function verify(ctx: ChangeContext, finding: Finding, proposal: Proposal): Promise<{ finding: Finding; rerun?: RerunResult }> {
     // The finding stands for its copy in the last run (the same key), or is added when that run did not have it.
     const key = findingKey(finding);
     const known = ctx.baseline.findings.some(f => findingKey(f) === key);
     const findings = known ? ctx.baseline.findings.map(f => (findingKey(f) === key ? finding : f)) : [...ctx.baseline.findings, finding];
     const read = (file: string) => readSafe(join(ctx.root, file));
-    const result = await verifyProposals(findings, [proposal], ctx.root, ctx.rerun, read, ctx.baseline, ctx.buildCheck);
-    return result.findings[findings.indexOf(finding)] ?? finding;
+    const recorder = recordingRerun(ctx.rerun);
+    const result = await verifyProposals(findings, [proposal], ctx.root, recorder.rerun, read, ctx.baseline, ctx.buildCheck);
+    return { finding: result.findings[findings.indexOf(finding)] ?? finding, rerun: recorder.take() };
 }
 
-/** Asks the LLM to implement the finding's suggested fix, then verifies its edits. */
-export async function fixWithLlm(ctx: ChangeContext, finding: Finding, provider: LlmProvider, onEvent?: (e: ChangeEvent) => void): Promise<SingleChange> {
+/** The verified (or not) change, with the feedback of a rejection for the next attempt. */
+async function verifyOnce(ctx: ChangeContext, finding: Finding, proposal: Proposal): Promise<Finding> {
+    const checked = await verify(ctx, finding, proposal);
+    const feedback = patchFeedback(1, finding, checked.finding, checked.rerun, ctx.baseline.findings);
+    const patch = checked.finding.suggestedPatch;
+    return feedback && patch ? { ...checked.finding, suggestedPatch: { ...patch, repair: { attempts: 1, feedback: [feedback] } } } : checked.finding;
+}
+
+/**
+ * Asks the LLM to implement the finding's suggested fix, then verifies its edits; a rejected change
+ * goes back to the LLM with its RepairFeedback, up to `attempts` changes in all.
+ */
+export async function fixWithLlm(ctx: ChangeContext, finding: Finding, provider: LlmProvider, onEvent?: (e: ChangeEvent) => void, attempts = DEFAULT_REPAIR_ATTEMPTS): Promise<SingleChange> {
     const f = current(ctx, finding);
     const started = Date.now();
-    let usage: LlmUsage | undefined;
+    const usage: LlmUsage = { input: 0, output: 0 };
     let thinking = '';
-    onEvent?.({ type: 'stage', text: `Asking ${provider.name} to implement the suggested fix…` });
-    const proposal = await proposeFixFor({ ...f, suggestedPatch: undefined }, ctx.root, provider, e => {
-        if (e.type === 'usage') usage = e.usage;
+    const listen = (e: LlmEvent) => {
+        if (e.type === 'usage') addUsage(usage, e.usage);
         if (e.type === 'thinking') thinking += e.text;
         onEvent?.(e);
-    });
-    const llm = { usage, thinking: thinking ? thinking.slice(0, 50_000) : undefined, ms: Date.now() - started };
-    if (!proposal) return { finding: f, error: `${provider.name} proposed no edit for this finding.` };
-    onEvent?.({ type: 'stage', text: 'Verifying the change: the analysis again on the changed files, then the build or type check…' });
-    const verified = await verify(ctx, f, { ...proposal, finding: f });
+    };
+    const propose = async (history: RepairFeedback[]) => {
+        onEvent?.({ type: 'stage', text: history.length === 0 ? `Asking ${provider.name} to implement the suggested fix…` : `Attempt ${history.length + 1} of ${attempts}: asking ${provider.name} to repair the change against the checks' feedback…` });
+        const proposal = await proposeFixFor({ ...f, suggestedPatch: undefined }, ctx.root, provider, listen, { history });
+        if (proposal) onEvent?.({ type: 'stage', text: 'Verifying the change: the analysis again on the changed files, then the build or type check…' });
+        return proposal ? { ...proposal, finding: f } : undefined;
+    };
+    const rejected = (fb: RepairFeedback) => onEvent?.({ type: 'stage', text: `Attempt ${fb.attempt} rejected (${fb.outcome}): ${fb.violations.map(v => v.rule).join(', ') || fb.diagnostics.map(d => d.check).join(', ') || fb.summary}.` });
+    const result = await repairLoop(f, attempts, propose, p => verify(ctx, f, p), ctx.baseline.findings, rejected);
+    const llm = { usage: usage.input || usage.output ? usage : undefined, thinking: thinking ? thinking.slice(0, 50_000) : undefined, ms: Date.now() - started };
+    if (result.attempts === 0) return { finding: f, error: `${provider.name} proposed no edit for this finding.` };
+    const verified = result.finding;
     if (!verified.suggestedPatch) return { finding: verified, error: `${provider.name} proposed a change that is already in the code: the finding remains.` };
     return { finding: { ...verified, suggestedPatch: { ...verified.suggestedPatch, llm } } };
+}
+
+function addUsage(total: LlmUsage, u: LlmUsage): void {
+    total.input += u.input;
+    total.output += u.output;
+    if (u.thinking) total.thinking = (total.thinking ?? 0) + u.thinking;
+    if (u.cacheRead) total.cacheRead = (total.cacheRead ?? 0) + u.cacheRead;
 }
 
 /** A fresh analysis of the project, which the automatic fixes are computed from. */
@@ -84,7 +111,7 @@ export async function fixWithoutLlm(ctx: ChangeContext, finding: Finding, analys
     const [proposal] = quickFixes([{ ...f, suggestedPatch: undefined }], analysis.facts, analysis.models, read, analysis.config);
     if (proposal) {
         onEvent?.({ type: 'stage', text: 'Verifying the automatic fix: the analysis again on the changed files, then the build or type check…' });
-        const verified = await verify(ctx, f, { ...proposal, finding: f });
+        const verified = await verifyOnce(ctx, f, { ...proposal, finding: f });
         if (verified.suggestedPatch) return { finding: verified };
     }
     const draft = draftChange(f, read);
@@ -137,6 +164,5 @@ export async function verifyVersion(ctx: ChangeContext, finding: Finding, files:
     if (missing) return { finding: f, error: `${missing.file} is not in the analysed folder.` };
     if (edits.every(e => isApplied(e.search, e))) return { finding: f, error: 'This version only repeats lines already in the file (the change is already applied).' };
     onEvent?.({ type: 'stage', text: 'Verifying your version: the analysis again on the changed files, then the build or type check…' });
-    const verified = await verify(ctx, f, { finding: f, edits, explanation: 'The version you reviewed.', by });
-    return { finding: verified };
+    return { finding: await verifyOnce(ctx, f, { finding: f, edits, explanation: 'The version you reviewed.', by }) };
 }

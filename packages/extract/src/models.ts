@@ -98,6 +98,8 @@ export interface SuggestedPatch {
     edits?: Array<{ file: string; search: string; replace: string }>;
     /** State values the change adds (as cases) or removes (from a declaration). */
     touches?: { variable: string; adds?: string[]; removes?: string[] };
+    /** The repair loop: how many patches were tried, and why each rejected one was rejected (repair.ts). */
+    repair?: { attempts: number; feedback: import('./repair.js').RepairFeedback[] };
 }
 
 /** A model re-extracted from the changed code. */

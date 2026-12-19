@@ -30,6 +30,7 @@ export { readInstructions, rulesFromInstructions, validateFragment, mergeConfigs
 export { mutateLine, planMutants, runMutation, type MutationRun, type MutantResult } from './mutation.js';
 export { runReview, projectReader, type ReviewOptions, type ReviewRun } from './review-run.js';
 export type { QualityMetrics, QualityResult } from './quality/index.js';
+export { DEFAULT_REPAIR_ATTEMPTS, allowedNextEdits, feedbackBlock, findingFeedback, patchFeedback, recordingRerun, repairLoop, repairPrompt, violationOf, type AllowedEdits, type RepairFeedback, type RepairOutcome, type RepairResult, type RepairStep, type RepairViolation } from './repair.js';
 export { fixWithLlm, verifyVersion, type ChangeContext, type ChangeEvent, type SingleChange } from './single-change.js';
 export * from './report.js';
 export { precisionMarkdown, precisionOf, totalPrecision, type PrecisionProject, type PrecisionRow } from './precision.js';
