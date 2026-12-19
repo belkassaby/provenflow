@@ -4,7 +4,7 @@
  * generator) plus the code evidence behind each transition and, for each
  * property, the finding to report when nuXmv says it is false.
  */
-import { nuxmvIdentifier, serializeDiagram, type DiagramModel, type SpecKind } from '@provenflow/language';
+import { nuxmvIdentifier, serializeDiagram, UNKNOWN, type DiagramModel, type SpecKind } from '@provenflow/language';
 import { formatLocation, type Location } from './ir.js';
 
 export type Severity = 'error' | 'warning' | 'info';
@@ -152,6 +152,12 @@ export interface ExtractedModel {
     configKey?: string;
     /** The state variable a state machine was extracted from. */
     variableId?: string;
+    /**
+     * Upper bound -> lower bound: a property checked on everything the code may do (unknown states
+     * included) and the same property on what it surely does. The upper one is reported true only
+     * when the lower one is true too; otherwise its truth is unknown (verify.ts).
+     */
+    lowerBounds?: Record<string, string>;
 }
 
 export class ModelBuilder {
@@ -161,6 +167,9 @@ export class ModelBuilder {
     private readonly evidence: Record<string, Evidence[]> = {};
     private readonly origins: Record<string, SpecOrigin> = {};
     private readonly specNames = new Set<string>();
+    private readonly unknown = new Set<string>();
+    private readonly bounds: Record<string, string> = {};
+    private knowledge: string | undefined;
     readonly notes: string[] = [];
 
     constructor(
@@ -218,12 +227,48 @@ export class ModelBuilder {
         return ids.length === 0 ? 'FALSE' : ids.map(id => `state = ${id}`).join(' | ');
     }
 
-    spec(kind: SpecKind, name: string, expression: string, origin: SpecOrigin): void {
+    /**
+     * A state for what the code does but the analysis cannot see (a computed value, a call it does
+     * not follow): the attribute `attribute` labels every state with its own id, and this one
+     * `unknown`, so a counterexample through it is not a proof (epistemic.ts in the language).
+     */
+    unknownState(value: string, label: string, attribute: string): string {
+        const id = this.state(value);
+        this.model.states.find(s => s.name === id)!.label = label;
+        this.unknown.add(id);
+        this.knowledge = attribute;
+        return id;
+    }
+
+    /** Adds a property and the finding it gives when false; returns its (unique) name. */
+    spec(kind: SpecKind, name: string, expression: string, origin: SpecOrigin): string {
+        const unique = this.uniqueSpec(name);
+        this.model.specs.push({ kind, name: unique, expression });
+        this.origins[unique] = origin;
+        return unique;
+    }
+
+    /** The same property as `upper`, on what the code surely does: no finding of its own, it only bounds `upper`'s truth. */
+    lowerBound(upper: string, kind: SpecKind, expression: string): void {
+        const name = this.uniqueSpec(`${upper}_surely`);
+        this.model.specs.push({ kind, name, expression });
+        this.bounds[upper] = name;
+    }
+
+    private uniqueSpec(name: string): string {
         let unique = name.replace(/[^\w]/g, '_');
         for (let i = 2; this.specNames.has(unique); i++) unique = `${name}_${i}`;
         this.specNames.add(unique);
-        this.model.specs.push({ kind, name: unique, expression });
-        this.origins[unique] = origin;
+        return unique;
+    }
+
+    /** The attribute of the unknown states: each known state is its own id, the unknown ones `unknown`. */
+    private labelKnowledge(): void {
+        const attribute = this.knowledge;
+        if (!attribute || this.model.attributes.some(a => a.name === attribute)) return;
+        const known = this.model.states.filter(s => !this.unknown.has(s.name)).map(s => s.name);
+        this.model.attributes.push({ name: attribute, type: { kind: 'enum', values: known } });
+        for (const s of this.model.states) s.values[attribute] = this.unknown.has(s.name) ? UNKNOWN : s.name;
     }
 
     build(): ExtractedModel {
@@ -232,9 +277,11 @@ export class ModelBuilder {
         for (const st of this.model.states) {
             if (!this.model.transitions.some(t => t.source === st.name)) this.model.transitions.push({ source: st.name, target: st.name, label: 'stays' });
         }
+        this.labelKnowledge();
         const values: Record<string, string> = {};
         for (const [value, id] of this.ids) values[id] = value;
-        return { id: this.id, kind: this.kind, subject: this.subject, loc: this.loc, model: this.model, evidence: this.evidence, origins: this.origins, values, notes: this.notes };
+        const lowerBounds = Object.keys(this.bounds).length > 0 ? { lowerBounds: { ...this.bounds } } : {};
+        return { id: this.id, kind: this.kind, subject: this.subject, loc: this.loc, model: this.model, evidence: this.evidence, origins: this.origins, values, notes: this.notes, ...lowerBounds };
     }
 }
 

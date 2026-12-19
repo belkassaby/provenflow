@@ -108,14 +108,11 @@ function machineOf(variable: StateVariableFact, writes: StateWriteFact[], facts:
         }
     }
 
-    // A write whose values are unknown leaves values out of the model: what it cannot reach or leave
-    // says nothing about the code, so those properties are not checked (the user's own still are).
+    // A write whose value is computed goes to a state whose value is unknown (epistemic.ts in the
+    // language), from which the variable may take any value of its type: what the write may do is in
+    // the model, and nothing it does is assumed. Stuck states and settling wait until it is known.
     const dynamic = writes.filter(w => w.targets === null || w.incomplete);
-    if (dynamic.length > 0) {
-        b.notes.push(
-            `${dynamic.length} write(s) with a computed value are not (fully) in the model: ${dynamic.slice(0, 3).map(w => formatLocation(w.loc)).join(', ')}${dynamic.length > 3 ? ', ...' : ''}. Reachability, stuck states and settling are not checked until they are known (run with --llm to resolve them).`
-        );
-    }
+    addComputedWrites(b, dynamic, domain, initial);
 
     // Values the code compares against: a declared value never set makes that branch dead code.
     const reads = facts.reads.filter(r => r.variable === variable.id);
@@ -168,6 +165,23 @@ function machineOf(variable: StateVariableFact, writes: StateWriteFact[], facts:
 }
 
 /** Reachability of every value, "can always settle" and the user's own properties. */
+/** The synthetic value of the state computed writes go to (not a value code can have). */
+export const COMPUTED_VALUE = '<computed>';
+
+/** Computed writes lead to the unknown state `computed`, and from it to every value of the type. */
+function addComputedWrites(b: ModelBuilder, dynamic: StateWriteFact[], domain: string[], initial: string[]): void {
+    if (dynamic.length === 0) return;
+    b.notes.push(
+        `${dynamic.length} write(s) with a computed value: ${dynamic.slice(0, 3).map(w => formatLocation(w.loc)).join(', ')}${dynamic.length > 3 ? ', ...' : ''}. They go to the state \`computed\`, whose value is unknown and which may lead to any value: a value only they may set is neither reported unreachable nor proved reachable, and stuck states and settling are not checked until they are known (run with --llm to resolve them).`
+    );
+    const known = b.states.filter(s => s !== 'unset' || initial.includes('unset'));
+    b.unknownState(COMPUTED_VALUE, 'computed value (not known statically)', 'code_value');
+    for (const w of dynamic) {
+        for (const source of w.sources ?? known) b.transition(source, COMPUTED_VALUE, { event: `${w.event} (computed)`, loc: w.loc, text: w.text });
+    }
+    for (const value of domain) b.transition(COMPUTED_VALUE, value, { event: 'the computed value' });
+}
+
 function addStandardSpecs(
     b: ModelBuilder,
     values: string[],
@@ -179,10 +193,11 @@ function addStandardSpecs(
     hasDynamicWrites: boolean,
     reads: Facts['reads'] = []
 ): void {
-    for (const value of hasDynamicWrites ? [] : values) {
+    for (const value of values) {
         if (!b.has(value)) continue;
         const tested = reads.find(r => r.values.includes(value));
-        b.spec('CTLSPEC', `reach_${b.idOf(value)}`, `EF state = ${b.idOf(value)}`, {
+        // With computed writes, reachable through them is not reachable for sure: the lower bound decides.
+        const reach = b.spec('CTLSPEC', `reach_${b.idOf(value)}`, `EF state = ${b.idOf(value)}`, {
             rule: 'unreachable-state',
             category: 'state-machine',
             severity: 'warning',
@@ -196,6 +211,7 @@ function addStandardSpecs(
             fallback: 'reach',
             states: [value]
         });
+        if (hasDynamicWrites) b.lowerBound(reach, 'CTLSPEC', `E [ is_known(code_value) U state = ${b.idOf(value)} ]`);
     }
     // 'unset' (a field declared without a value) is where the variable starts, not a state to come back to.
     const rest = [...new Set([...(configuredTerminal ?? terminal), ...b.states.filter(s => isInitial(b, s))])].filter(v => b.has(v) && v !== 'unset');

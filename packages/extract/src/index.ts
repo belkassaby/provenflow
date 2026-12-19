@@ -40,7 +40,7 @@ export { listSourceFiles } from './scan.js';
 export { maskSecret, securityFindings } from './security/index.js';
 export { CATALOGUE, catalogueMarkdown, practiceOf, selectedPractices, type Practice, type PracticeKind } from './catalogue/index.js';
 export { LANGUAGES } from './treesitter/frontend.js';
-export type { Checker, SpecVerdict } from './verify.js';
+export { verifyModels, type Checker, type SpecVerdict, type VerificationResult } from './verify.js';
 export type { PatternInstance } from './patterns.js';
 export type { ParadigmProfile } from './paradigm.js';
 export { mapProjects, modelDrift, modelFileOf, projectMapMarkdown, type DiscoverOptions, type PlacementSuggestion, type ProjectInfo, type ProjectLink, type ProjectMap, type ProjectMapOptions, type SharedLibrary } from './c4/index.js';

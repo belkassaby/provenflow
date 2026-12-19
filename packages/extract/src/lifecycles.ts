@@ -8,7 +8,8 @@
  */
 import type { ClassFact, Facts, ResourceKind, ResourceOpFact } from './ir.js';
 import { formatLocation } from './ir.js';
-import { ModelBuilder, slug, type ExtractedModel, type Finding } from './models.js';
+import { UNKNOWN } from '@provenflow/language';
+import { ModelBuilder, slug, type Evidence, type ExtractedModel, type Finding } from './models.js';
 
 /** Methods that end an object's life. */
 const DISPOSE = /^(ngOnDestroy|destroy|dispose|__exit__|__aexit__|__del__|onDestroy|__destruct|deinit|drop|finalize|onCleared|componentWillUnmount|unmount|unsubscribe|detach|~\w+)$|(_destroy|_free|_deinit)$/i;
@@ -106,7 +107,7 @@ function groupHandles(ops: ResourceOpFact[]): Map<string, ResourceOpFact[]> {
         const key = op.handle ?? '(dropped)';
         groups.set(key, [...(groups.get(key) ?? []), op]);
     }
-    for (const op of ops.filter(o => o.op === 'release')) {
+    for (const op of ops.filter(o => o.op !== 'acquire')) {
         const key = [...groups.keys()].find(k => k === op.handle || (op.handle && k.startsWith(`${op.handle}:`)) || (op.handle && k.includes(op.handle))) ?? (groups.size === 1 ? [...groups.keys()][0] : undefined);
         if (key) groups.get(key)!.push(op);
     }
@@ -172,7 +173,61 @@ function lifecycleModel(cls: ClassFact, kind: ResourceKind, handle: string, ops:
         fallback: 'avoid',
         states: ['leaked']
     });
-    return { model: b.build(), findings };
+    return { model: withHandOffs(b.build(), ops.filter(o => o.op === 'hand-off'), cls, handle), findings };
+}
+
+/** The state after the handle is passed to code the analysis does not follow. */
+const HANDED_OFF = 'handed_off';
+const HOLDS = 'holds_resource';
+
+/**
+ * A handle passed to code the analysis does not follow may be released there. After that call the
+ * model is in `handed_off`, where whether the resource is still held is unknown: it goes on like
+ * `held`, but a leak found through it is unknown, not reported (epistemic.ts in the language).
+ */
+function withHandOffs(m: ExtractedModel, handOffs: ResourceOpFact[], cls: ClassFact, handle: string): ExtractedModel {
+    if (handOffs.length === 0 || !m.model.states.some(s => s.name === 'held')) return m;
+    labelHolding(m);
+    const fromHeld = m.model.transitions.filter(t => t.source === 'held');
+    const events = new Set(handOffs.map(o => `${cls.name}.${o.member}`));
+    // A method that acquires and hands off in one call ends in handed_off, not held.
+    for (const t of m.model.transitions.filter(t => t.target === 'held' && t.source !== 'held')) {
+        for (const e of (m.evidence[`${t.source}->held`] ?? []).filter(e => events.has(e.event))) addEvidence(m, t.source, HANDED_OFF, e);
+    }
+    dropEvents(m, 'held', events);
+    for (const o of handOffs) addEvidence(m, 'held', HANDED_OFF, { event: `${cls.name}.${o.member}`, loc: o.loc, text: o.text });
+    // From handed_off, the class goes on as from held.
+    for (const t of fromHeld) for (const e of m.evidence[`held->${t.target}`] ?? [{ event: t.label ?? 'transition' }]) addEvidence(m, HANDED_OFF, t.target === 'held' ? HANDED_OFF : t.target, e);
+    m.notes.push(`${cls.name} passes ${handle} to code the analysis does not follow (${handOffs.map(o => formatLocation(o.loc)).join(', ')}): whether that code releases it is not known, so a leak found through there is not reported.`);
+    return m;
+}
+
+/** Adds handed_off and the attribute saying whether each state holds the resource (unknown in handed_off). */
+function labelHolding(m: ExtractedModel): void {
+    m.model.states.push({ name: HANDED_OFF, label: 'handed to code not analysed', initial: false, values: {} });
+    m.values[HANDED_OFF] = HANDED_OFF;
+    m.model.attributes.push({ name: HOLDS, type: { kind: 'boolean' } });
+    const holding = new Set(['held', 'leaked']);
+    for (const s of m.model.states) s.values[HOLDS] = s.name === HANDED_OFF ? UNKNOWN : holding.has(s.name) ? 'TRUE' : 'FALSE';
+}
+
+/** Takes the hand-off events off the transitions into `target` from other states (they now end in handed_off). */
+function dropEvents(m: ExtractedModel, target: string, events: Set<string>): void {
+    for (const t of m.model.transitions.filter(t => t.target === target && t.source !== target)) {
+        const key = `${t.source}->${target}`;
+        const kept = (m.evidence[key] ?? []).filter(e => !events.has(e.event));
+        m.evidence[key] = kept;
+        t.label = [...new Set(kept.map(e => e.event))].join(', ');
+    }
+    m.model.transitions = m.model.transitions.filter(t => t.target !== target || t.source === target || (m.evidence[`${t.source}->${target}`] ?? []).length > 0);
+}
+
+function addEvidence(m: ExtractedModel, source: string, target: string, evidence: Evidence): void {
+    const list = (m.evidence[`${source}->${target}`] ??= []);
+    list.push(evidence);
+    const existing = m.model.transitions.find(t => t.source === source && t.target === target);
+    if (existing) existing.label = [...new Set(list.map(e => e.event))].join(', ');
+    else m.model.transitions.push({ source, target, label: evidence.event });
 }
 
 interface LifecycleContext {

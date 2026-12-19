@@ -1,6 +1,8 @@
-import { isBinaryExpression, isBooleanLiteral, isNameReference, isNumberLiteral, isPathQuantifiedExpression, isStateVariable, isUnaryExpression, type Expression } from './generated/ast.js';
+import { modelSpecs } from './deontic.js';
+import { diagramExpressions, testedAttributes } from './epistemic.js';
+import { isBinaryExpression, isBooleanLiteral, isKnownPredicate, isNameReference, isNumberLiteral, isPathQuantifiedExpression, isStateVariable, isUnaryExpression, type Expression } from './generated/ast.js';
 import type { Diagram } from './generated/ast.js';
-import { attributeDomain, type DiagramModel } from './model.js';
+import { attributeDomain, UNKNOWN, type DiagramModel } from './model.js';
 import { parseDiagram } from './parse.js';
 import { PYTHON_RUNTIME } from './python-runtime.js';
 import { serializeDiagram } from './serializer.js';
@@ -42,7 +44,9 @@ export interface GeneratedPython {
 export async function generatePython(model: DiagramModel, options: { sourceName?: string } = {}): Promise<GeneratedPython> {
     if (model.states.length === 0) throw new Error('The diagram has no states.');
     // Re-parse the canonical text to get the expression trees of the properties.
-    const parsed = await parseDiagram(serializeDiagram(model));
+    // Policies are checked as the specifications they compile to (deontic.ts), after the diagram's own.
+    const checked = modelSpecs(model);
+    const parsed = await parseDiagram(serializeDiagram({ ...model, specs: checked, policies: [] }));
     const ast: Diagram = parsed.ast;
     const specs = ast.elements.filter(e => e.$type === 'Specification');
     const astTransitions = ast.elements.filter(e => e.$type === 'Transition');
@@ -88,7 +92,7 @@ export async function generatePython(model: DiagramModel, options: { sourceName?
     const monitors: MonitorInfo[] = [];
     const monitorCode: string[] = [];
     const monitorDefs: string[] = [];
-    model.specs.forEach((spec, i) => {
+    checked.forEach((spec, i) => {
         const node = specs[i];
         const label = spec.name ?? `${spec.kind.toLowerCase()}_${i + 1}`;
         try {
@@ -137,6 +141,7 @@ export async function generatePython(model: DiagramModel, options: { sourceName?
     lines.push('import enum');
     lines.push('');
     lines.push('');
+    lines.push(...unknownSentinel(model));
     lines.push('class State(str, enum.Enum):');
     model.states.forEach((s, i) => lines.push(`    ${stateMember[i]} = ${py(s.name)}${s.label ? `  # ${s.label.replace(/\s+/g, ' ')}` : ''}`));
     lines.push('');
@@ -313,10 +318,8 @@ function compileExpression(body: Expression, attributes: Set<string>): { stateme
         return i;
     };
     const compile = (e: Expression): string => {
-        if (isBooleanLiteral(e)) return e.value === 'TRUE' ? 'True' : 'False';
-        if (isNumberLiteral(e)) return String(e.value);
-        if (isStateVariable(e)) return 'v["state"]';
-        if (isNameReference(e)) return attributes.has(e.name) ? `v[${py(e.name)}]` : py(e.name);
+        const atom = pyAtom(e, attributes);
+        if (atom !== undefined) return atom;
         if (isPathQuantifiedExpression(e)) throw new Unsupported('CTL path quantifier');
         if (isUnaryExpression(e)) {
             const op = e.operator;
@@ -385,7 +388,37 @@ function py(text: string): string {
     return JSON.stringify(text);
 }
 
+/** Literals, the state, names and is_known(a) / is_unknown(a) in Python; undefined for the other nodes. */
+function pyAtom(e: Expression, attributes: Set<string>): string | undefined {
+    if (isBooleanLiteral(e)) return e.value === 'TRUE' ? 'True' : 'False';
+    if (isNumberLiteral(e)) return String(e.value);
+    if (isStateVariable(e)) return 'v["state"]';
+    if (isNameReference(e)) return attributes.has(e.name) ? `v[${py(e.name)}]` : py(e.name);
+    if (isKnownPredicate(e)) return `(v[${py(e.attribute.ref?.name ?? e.attribute.$refText)}] ${e.operator === 'is_known' ? 'is not' : 'is'} UNKNOWN)`;
+    return undefined;
+}
+
+/** The UNKNOWN value of the labels, when a state leaves an attribute unknown or a property tests it. */
+function unknownSentinel(model: DiagramModel): string[] {
+    const needed = model.states.some(s => Object.values(s.values).includes(UNKNOWN)) || testedAttributes(diagramExpressions(model)).length > 0;
+    if (!needed) return [];
+    return [
+        'class _Unknown:',
+        '    """An attribute value the model does not know (`unknown` in the diagram)."""',
+        '',
+        '    def __repr__(self) -> str:',
+        '        return "UNKNOWN"',
+        '',
+        '',
+        '#: The value of an attribute a state leaves unknown; is_known(a) is `v[a] is not UNKNOWN`.',
+        'UNKNOWN = _Unknown()',
+        '',
+        ''
+    ];
+}
+
 function pyValue(value: string, kind: string): string {
+    if (value === UNKNOWN) return 'UNKNOWN';
     if (kind === 'boolean') return value === 'TRUE' ? 'True' : 'False';
     if (kind === 'range') return String(Number(value));
     return py(value);

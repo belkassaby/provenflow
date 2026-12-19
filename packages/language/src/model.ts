@@ -43,7 +43,10 @@ export interface StateDef {
     /** Optional human readable label shown on the diagram. */
     label?: string;
     initial: boolean;
-    /** attribute name -> value (`TRUE`/`FALSE`, an integer or an enum symbol). */
+    /**
+     * attribute name -> value (`TRUE`/`FALSE`, an integer or an enum symbol), or {@link UNKNOWN}
+     * when what the state holds is not known (an unresolved call, an unanalysed dependency).
+     */
     values: Record<string, string>;
     position?: Position;
 }
@@ -69,6 +72,20 @@ export interface SpecDef {
     expression: string;
 }
 
+/** Deontic policies: sugar over specifications (deontic.ts compiles them). */
+export type PolicyKind = 'FORBIDDEN' | 'OBLIGATED' | 'PERMITTED';
+
+export interface PolicyDef {
+    kind: PolicyKind;
+    name?: string;
+    /** What is forbidden, obligated or permitted (present or past time). */
+    expression: string;
+    /** FORBIDDEN p UNLESS c: the condition (present or past time) under which p is allowed. */
+    unless?: string;
+    /** OBLIGATED p BEFORE q: the event p has to precede. */
+    before?: string;
+}
+
 export interface FairnessDef {
     kind: FairnessKind;
     expression: string;
@@ -82,7 +99,12 @@ export interface DiagramModel {
     transitions: TransitionDef[];
     fairness: FairnessDef[];
     specs: SpecDef[];
+    /** Deontic policies (FORBIDDEN, OBLIGATED, PERMITTED), checked as specifications. */
+    policies?: PolicyDef[];
 }
+
+/** The value of an attribute in a state where it is not known: [0, 1], neither assumed true nor false. */
+export const UNKNOWN = 'unknown';
 
 export function emptyDiagram(name = 'main'): DiagramModel {
     return { name, attributes: [], variables: [], states: [], transitions: [], fairness: [], specs: [] };

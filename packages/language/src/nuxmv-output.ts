@@ -3,6 +3,7 @@
  * counterexample traces (the "NusmvToJung" direction suggested as future work
  * in the original dissertation).
  */
+import { smvExpression } from './epistemic.js';
 
 export type Verdict = 'true' | 'false' | 'unknown';
 
@@ -154,9 +155,9 @@ export function parseNuxmvOutput(stdout: string, stderr = ''): NuxmvOutput {
     return { results, errors, warnings };
 }
 
-/** Normalises an expression so that user text and nuXmv's echo can be compared. */
+/** Normalises an expression so that user text and nuXmv's echo can be compared (is_known(a) is echoed as known__a). */
 export function normaliseProperty(expression: string): string {
-    return expression.replace(/[\s()]/g, '');
+    return smvExpression(expression).replace(/[\s()]/g, '');
 }
 
 export interface SpecLike {

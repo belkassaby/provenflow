@@ -197,7 +197,7 @@ function resultOf(run: Run, o: Outcome): ExtractionResult {
         architecture: { edges: o.architecture.edges },
         llm: o.llm,
         quickFixes: (options.quickFixes ?? 0) > 0 ? o.fixes.log : undefined,
-        notes: [...o.facts.notes, ...o.verification.errors, ...uncheckedNote(o.verification.verdicts), ...o.tools.notes, ...o.quality.notes, ...selectionNotes(run.config)],
+        notes: [...o.facts.notes, ...o.verification.errors, ...uncheckedNote(o.verification.verdicts), ...uncertainNote(o.verification.verdicts), ...o.tools.notes, ...o.quality.notes, ...selectionNotes(run.config)],
         checkedWith: options.checker && o.verification.errors.length < o.models.length ? 'nuxmv' : 'explicit',
         tools: o.tools.ran,
         proofs: o.tools.proofs,
@@ -546,6 +546,14 @@ async function confirmInC(findings: Finding[], models: ExtractedModel[], facts: 
 function uncheckedNote(verdicts: SpecVerdict[]): string[] {
     const unchecked = verdicts.filter(v => v.by === 'none');
     return unchecked.length > 0 ? [`${unchecked.length} declared or suggested propert${unchecked.length === 1 ? 'y was' : 'ies were'} not checked without nuXmv (${unchecked.slice(0, 3).map(v => `${v.model}: ${v.spec}`).join(', ')}${unchecked.length > 3 ? ', ...' : ''}). Set NUXMV_PATH.`] : [];
+}
+
+/** Properties neither proved nor refuted because they rest on what the analysis does not know. */
+function uncertainNote(verdicts: SpecVerdict[]): string[] {
+    const uncertain = verdicts.filter(v => v.unknownBecause);
+    if (uncertain.length === 0) return [];
+    const list = uncertain.slice(0, 3).map(v => `${v.model}: ${v.spec}, ${v.unknownBecause}`).join('; ');
+    return [`${uncertain.length} propert${uncertain.length === 1 ? 'y is' : 'ies are'} unknown, neither proved nor reported, because they rest on what the code does at run time (${list}${uncertain.length > 3 ? '; ...' : ''}).`];
 }
 
 const ORDER = { error: 0, warning: 1, info: 2 } as const;

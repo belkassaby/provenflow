@@ -44,6 +44,7 @@ export type StateDiagramKeywordNames =
     | "AF"
     | "AG"
     | "AX"
+    | "BEFORE"
     | "CTLSPEC"
     | "E"
     | "EF"
@@ -52,6 +53,7 @@ export type StateDiagramKeywordNames =
     | "F"
     | "FAIRNESS"
     | "FALSE"
+    | "FORBIDDEN"
     | "G"
     | "H"
     | "INVARSPEC"
@@ -59,10 +61,13 @@ export type StateDiagramKeywordNames =
     | "LTLSPEC"
     | "NAME"
     | "O"
+    | "OBLIGATED"
+    | "PERMITTED"
     | "S"
     | "T"
     | "TRUE"
     | "U"
+    | "UNLESS"
     | "V"
     | "X"
     | "Y"
@@ -75,9 +80,12 @@ export type StateDiagramKeywordNames =
     | "diagram"
     | "do"
     | "initial"
+    | "is_known"
+    | "is_unknown"
     | "mod"
     | "prob"
     | "state"
+    | "unknown"
     | "variables"
     | "when"
     | "xnor"
@@ -147,7 +155,7 @@ export function isAttributeType(item: unknown): item is AttributeType {
     return reflection.isInstance(item, AttributeType.$type);
 }
 
-export type AttributeValue = BooleanValue | IntegerValue | SymbolValue;
+export type AttributeValue = BooleanValue | IntegerValue | SymbolValue | UnknownValue;
 
 export const AttributeValue = {
     $type: 'AttributeValue'
@@ -158,7 +166,7 @@ export function isAttributeValue(item: unknown): item is AttributeValue {
 }
 
 export interface BinaryExpression extends langium.AstNode {
-    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Specification | Transition | UnaryExpression | Update;
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
     readonly $type: 'BinaryExpression';
     left: Expression;
     operator: '!=' | '&' | '*' | '+' | '-' | '->' | '/' | '<' | '<->' | '<=' | '=' | '>' | '>=' | 'S' | 'T' | 'U' | 'V' | 'mod' | 'xnor' | 'xor' | '|';
@@ -177,7 +185,7 @@ export function isBinaryExpression(item: unknown): item is BinaryExpression {
 }
 
 export interface BooleanLiteral extends langium.AstNode {
-    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Specification | Transition | UnaryExpression | Update;
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
     readonly $type: 'BooleanLiteral';
     value: 'FALSE' | 'TRUE';
 }
@@ -241,7 +249,7 @@ export function isDiagramName(item: unknown): item is DiagramName {
     return item === 'G' || item === 'F' || item === 'X' || item === 'U' || item === 'V' || item === 'Y' || item === 'Z' || item === 'H' || item === 'O' || item === 'S' || item === 'T' || item === 'A' || item === 'E' || (typeof item === 'string' && (/[_a-zA-Z][\w$#]*/.test(item)));
 }
 
-export type Element = AttributeBlock | Fairness | Specification | State | Transition | VariableBlock;
+export type Element = AttributeBlock | Fairness | Policy | Specification | State | Transition | VariableBlock;
 
 export const Element = {
     $type: 'Element'
@@ -281,7 +289,7 @@ export function isEnumValue(item: unknown): item is EnumValue {
     return reflection.isInstance(item, EnumValue.$type);
 }
 
-export type Expression = BinaryExpression | BooleanLiteral | NameReference | NumberLiteral | PathQuantifiedExpression | StateVariable | UnaryExpression;
+export type Expression = BinaryExpression | BooleanLiteral | KnownPredicate | NameReference | NumberLiteral | PathQuantifiedExpression | StateVariable | UnaryExpression;
 
 export const Expression = {
     $type: 'Expression'
@@ -323,8 +331,25 @@ export function isIntegerValue(item: unknown): item is IntegerValue {
     return reflection.isInstance(item, IntegerValue.$type);
 }
 
+export interface KnownPredicate extends langium.AstNode {
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
+    readonly $type: 'KnownPredicate';
+    attribute: langium.Reference<Attribute>;
+    operator: 'is_known' | 'is_unknown';
+}
+
+export const KnownPredicate = {
+    $type: 'KnownPredicate',
+    attribute: 'attribute',
+    operator: 'operator'
+} as const;
+
+export function isKnownPredicate(item: unknown): item is KnownPredicate {
+    return reflection.isInstance(item, KnownPredicate.$type);
+}
+
 export interface NameReference extends langium.AstNode {
-    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Specification | Transition | UnaryExpression | Update;
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
     readonly $type: 'NameReference';
     name: string;
 }
@@ -339,7 +364,7 @@ export function isNameReference(item: unknown): item is NameReference {
 }
 
 export interface NumberLiteral extends langium.AstNode {
-    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Specification | Transition | UnaryExpression | Update;
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
     readonly $type: 'NumberLiteral';
     value: number;
 }
@@ -354,7 +379,7 @@ export function isNumberLiteral(item: unknown): item is NumberLiteral {
 }
 
 export interface PathQuantifiedExpression extends langium.AstNode {
-    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Specification | Transition | UnaryExpression | Update;
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
     readonly $type: 'PathQuantifiedExpression';
     body: Expression;
     quantifier: 'A' | 'E';
@@ -368,6 +393,29 @@ export const PathQuantifiedExpression = {
 
 export function isPathQuantifiedExpression(item: unknown): item is PathQuantifiedExpression {
     return reflection.isInstance(item, PathQuantifiedExpression.$type);
+}
+
+export interface Policy extends langium.AstNode {
+    readonly $container: Diagram;
+    readonly $type: 'Policy';
+    before?: Expression;
+    expression: Expression;
+    kind: 'FORBIDDEN' | 'OBLIGATED' | 'PERMITTED';
+    name?: string;
+    unless?: Expression;
+}
+
+export const Policy = {
+    $type: 'Policy',
+    before: 'before',
+    expression: 'expression',
+    kind: 'kind',
+    name: 'name',
+    unless: 'unless'
+} as const;
+
+export function isPolicy(item: unknown): item is Policy {
+    return reflection.isInstance(item, Policy.$type);
 }
 
 export type Probability = number;
@@ -444,7 +492,7 @@ export function isState(item: unknown): item is State {
 }
 
 export interface StateVariable extends langium.AstNode {
-    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Specification | Transition | UnaryExpression | Update;
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
     readonly $type: 'StateVariable';
 }
 
@@ -503,7 +551,7 @@ export function isTransition(item: unknown): item is Transition {
 }
 
 export interface UnaryExpression extends langium.AstNode {
-    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Specification | Transition | UnaryExpression | Update;
+    readonly $container: BinaryExpression | Fairness | PathQuantifiedExpression | Policy | Specification | Transition | UnaryExpression | Update;
     readonly $type: 'UnaryExpression';
     operand: Expression;
     operator: '!' | '-' | TemporalOperator;
@@ -517,6 +565,19 @@ export const UnaryExpression = {
 
 export function isUnaryExpression(item: unknown): item is UnaryExpression {
     return reflection.isInstance(item, UnaryExpression.$type);
+}
+
+export interface UnknownValue extends langium.AstNode {
+    readonly $container: Assignment | Variable;
+    readonly $type: 'UnknownValue';
+}
+
+export const UnknownValue = {
+    $type: 'UnknownValue'
+} as const;
+
+export function isUnknownValue(item: unknown): item is UnknownValue {
+    return reflection.isInstance(item, UnknownValue.$type);
 }
 
 export interface Update extends langium.AstNode {
@@ -587,9 +648,11 @@ export type StateDiagramAstType = {
     Expression: Expression
     Fairness: Fairness
     IntegerValue: IntegerValue
+    KnownPredicate: KnownPredicate
     NameReference: NameReference
     NumberLiteral: NumberLiteral
     PathQuantifiedExpression: PathQuantifiedExpression
+    Policy: Policy
     RangeType: RangeType
     Specification: Specification
     State: State
@@ -597,6 +660,7 @@ export type StateDiagramAstType = {
     SymbolValue: SymbolValue
     Transition: Transition
     UnaryExpression: UnaryExpression
+    UnknownValue: UnknownValue
     Update: Update
     Variable: Variable
     VariableBlock: VariableBlock
@@ -758,6 +822,19 @@ export class StateDiagramAstReflection extends langium.AbstractAstReflection {
             },
             superTypes: [AttributeValue.$type]
         },
+        KnownPredicate: {
+            name: KnownPredicate.$type,
+            properties: {
+                attribute: {
+                    name: KnownPredicate.attribute,
+                    referenceType: Attribute.$type
+                },
+                operator: {
+                    name: KnownPredicate.operator
+                }
+            },
+            superTypes: [Expression.$type]
+        },
         NameReference: {
             name: NameReference.$type,
             properties: {
@@ -787,6 +864,30 @@ export class StateDiagramAstReflection extends langium.AbstractAstReflection {
                 }
             },
             superTypes: [Expression.$type]
+        },
+        Policy: {
+            name: Policy.$type,
+            properties: {
+                before: {
+                    name: Policy.before,
+                    optional: true
+                },
+                expression: {
+                    name: Policy.expression
+                },
+                kind: {
+                    name: Policy.kind
+                },
+                name: {
+                    name: Policy.name,
+                    optional: true
+                },
+                unless: {
+                    name: Policy.unless,
+                    optional: true
+                }
+            },
+            superTypes: [Element.$type]
         },
         RangeType: {
             name: RangeType.$type,
@@ -904,6 +1005,12 @@ export class StateDiagramAstReflection extends langium.AbstractAstReflection {
                 }
             },
             superTypes: [Expression.$type]
+        },
+        UnknownValue: {
+            name: UnknownValue.$type,
+            properties: {
+            },
+            superTypes: [AttributeValue.$type]
         },
         Update: {
             name: Update.$type,
