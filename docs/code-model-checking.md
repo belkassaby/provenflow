@@ -235,9 +235,14 @@ The values a write can set come from the code:
 - an object passed to a call (`setViewState({ mode: 'gene' })`) or typed `Partial<...>` writes the
   fields it names; an object created whole gives them initial values.
 
-A write whose values stay unknown (an `any`, or a computed value in a language without types) leaves
-values out of the model. For that variable, `unreachable-state`, `stuck-state` and `cannot-settle`
-are not reported: the model's notes list the writes, and `--llm` can resolve them. A field declared
+A write whose values stay unknown (an `any`, or a computed value in a language without types) is
+not assumed away: it goes to a state `computed`, whose attribute `code_value` is `unknown` and from
+which every value of the type can follow. Reachability is checked twice, against what the code may
+do (`EF state = v`) and against what it surely does (`E [ is_known(code_value) U state = v ]`, the
+lower bound): a value only a computed write may set is **unknown**, neither reported unreachable nor
+proved reachable, and the report's notes list such properties. `stuck-state` and `cannot-settle`
+are not checked for that variable until the writes are known: the model's notes list them, and
+`--llm` can resolve them. A field declared
 without a value starts in `unset`, which is not a state it has to come back to.
 
 ### Resource lifecycles (typestate)
@@ -252,6 +257,11 @@ These resources are tracked, per owning class:
 Each one gets a model with the states `idle`, `held`, `leaked` and `disposed`. Its events are the
 class's public methods and dispose hooks (`ngOnDestroy`, `DestroyRef.onDestroy`, `dispose`,
 `close`...), followed through the private methods they call.
+
+A resource handed to code the analysis does not follow (the field passed to a call that is not one
+of the class's methods, `registry.track(this.timer)`) goes to the state `handed_off`, where
+`holds_resource` is `unknown`: the other code may release it or not. A leak found only through that
+state is **unknown**, not reported.
 
 | rule | severity | checked by |
 | --- | --- | --- |
@@ -325,6 +335,9 @@ by the layers of the config (by default, by top-level package).
 - **`import-cycle`** (warning): files importing each other in a cycle. Type-only imports don't
   count.
 - **`facade-bypassed`** (warning): a deep import into another package, instead of its entry.
+- A **dynamic import** (`import(name)`, `require(name)` with a computed name) leads the layer model
+  to a state whose layer is `unknown`: a violation or cycle found only through it is **unknown**, and
+  the notes say so.
 - **`change-coupling`** (info): two files in different layers or packages that keep changing in the
   same commits, with no import between them: a dependency the code does not show. It comes from the
   git history; see [Ownership and change coupling](#ownership-and-change-coupling).
@@ -1105,6 +1118,12 @@ on data) are dropped, so the model can do more than the code.
   - state changed by code outside the project;
   - computed values that stay unresolved (listed in the model's notes; the variable's reachability,
     stuck states and settling are then not checked at all).
+- **Unknown** is the third verdict. A property refuted only by a counterexample through a state
+  whose value the code computes at run time (a `computed` write, a `handed_off` resource, a
+  dynamic import) is neither proved nor reported; the notes list it. A lower bound on what the code
+  surely does decides reachability: what is reached without passing through an unknown state is
+  reached for sure. The same holds in `.pflow` diagrams, whose states can leave an attribute
+  `unknown` ([the `.pflow` language](../README.md#the-pflow-language)).
 - **A counterexample** is a run of the model. The code may not allow it, because of a condition on
   another variable. That is why each counterexample comes with a test skeleton in `scenarios/`:
   - replay the calls on the real code;
@@ -1154,7 +1173,7 @@ cycles and paradigm profiles.
   "c4": { "model": "docs/c4/workspace.dsl" },
   "mutation": { "test": "npm test", "max": 20 },
   "baseline": "provenflow-baseline.json",
-  "agents": { "failOn": "warning", "requireTests": true },
+  "agents": { "failOn": "warning", "requireTests": true, "deontic": [{ "forbidden": "new-dependency", "unless": ["lockfile-changed", "osv-checked"] }] },
   "review": { "feedback": "provenflow-feedback.json", "minPrecision": 0.5, "minFixed": 0.5, "minAnswers": 5, "rules": { "long-function": "inline" } },
   "checks": { "skip": ["flag-argument"] },
   "security": { "secrets": true, "iac": true, "taint": true }
@@ -1185,8 +1204,9 @@ cycles and paradigm profiles.
   (found under `docs/` by default; `false` turns the comparison off).
 - `baseline` is the file of accepted findings (default `provenflow-baseline.json` when it exists).
 - `agents` sets how lines written by coding agents are held: `failOn`, `requireTests`, `authors`
-  (extra patterns that recognise an agent), and `traces` (where the Agent Trace records are, default
-  `.agent-trace`).
+  (extra patterns that recognise an agent), `traces` (where the Agent Trace records are, default
+  `.agent-trace`), and `deontic`, the policies their lines must keep (see
+  [Deontic policies for agent-written code](#deontic-policies-for-agent-written-code)).
 - `review` sets what a pull-request review comments on inline: the answers file (`feedback`,
   `false` for none), the share of answered findings a rule needs to have been real (`minPrecision`),
   the share of its real answered findings that must have been fixed (`minFixed`), both after
@@ -1330,8 +1350,16 @@ the build or type check on a copy). The review then opens: the code before and a
 the LLM's explanation, and the verdict. Edit the right side and **Verify this version**, ask for
 a **New LLM fix**, or **Apply** it. Each click asks the LLM again (these answers are not cached).
 
-The same from the API: `POST /api/fix { path | files, finding, llm }` (or `how: 'analysis'` for the
-fix without an LLM), and `POST /api/verify-change { path | files, finding, changed: [{ file, after }] }`
+A change the checks reject is not thrown away for a fresh guess: the LLM gets it back with the
+checks' **RepairFeedback** (the property it left false and what must hold or must not be reached,
+the counterexample by file and line, the build's errors, the new findings it caused, and the
+files, lines and invariants the next change may touch) and tries again, up to three changes in
+all. The steps show each rejection. However many attempts it took, the change is verified only by
+re-running the checks on it.
+
+The same from the API: `POST /api/fix { path | files, finding, llm, repairAttempts? }`
+(`repairAttempts` from 1 to 10, default 3; or `how: 'analysis'` for the fix without an LLM), whose
+answer carries each rejected attempt's feedback in `suggestedPatch.repair`, and `POST /api/verify-change { path | files, finding, changed: [{ file, after }] }`
 for your version. A folder the server did not analyse itself (the IDEs analyse with `pflow extract`)
 is analysed with the first request; the next ones reuse that analysis while no source file changed,
 and otherwise redo only the changed files. The VS Code extension and the JetBrains plugin use these
@@ -1364,8 +1392,25 @@ LLMs are non-deterministic, so nothing they say is used without a check:
 | --- | --- |
 | which values a computed write can set (`this.status.set(next)`) | it cites a write the parser found (file and line) and uses values of the variable's type |
 | which requirements a machine should satisfy (from names, comments, transitions) | the property parses; nuXmv then decides whether the code satisfies it |
-| a patch for a finding, as exact search/replace edits | the edits apply, and re-running *every* check on the patched files removes the finding without adding a new warning; otherwise the patch is shown as "not verified" |
+| a patch for a finding, as exact search/replace edits | the edits apply, and re-running *every* check on the patched files removes the finding without adding a new warning; otherwise it is repaired against the RepairFeedback of the checks, up to `--llm-repair-attempts` patches in all (default 3), and shown as "not verified" if none passes; with `--verify-mutation`, also the tests kill the mutants of its lines |
 | a summary of a pull request and how it compares with its description (`pflow review --summary`, opt-in) | nothing to verify, so it is never a finding: it is shown in its own section labelled as the LLM's and changes nothing of the check ([details](#summary-of-the-change-written-by-an-llm)) |
+
+```sh
+pflow extract . --llm anthropic:claude-sonnet-5 --llm-fixes 5 --llm-repair-attempts 4
+```
+
+The fix prompts also show up to two **exemplars** of the rule in the finding's language: verified
+patches of earlier runs, those answered as fixed in reviews first, which `pflow calibrate-review`
+writes to `.provenflow/exemplars.json` ([Calibrating the review](#calibrating-the-review-pflow-calibrate-review)).
+They show the LLM what passed before; its own change is checked all the same.
+
+**`--verify-mutation`** (`pflow extract --fix`, `pflow review --fix --fix-pr`) mutation-tests the
+first five verified patches: mutants are seeded on the lines each patch writes, in a copy of the
+project with the patch, and the project's tests run on each ([mutation testing](#tests-and-coverage)).
+A patch stays verified only if the tests kill every mutant of its lines and those lines score no
+lower than the lines it replaced; a patch whose lines no operator can change (a call added) has
+nothing to measure and passes, and one whose tests cannot run does not. The score is kept with the
+patch (`suggestedPatch.mutation`), and `--fix-pr` applies the best-tested patches first.
 
 The patch check runs in memory, through file overrides passed to both front ends. Your working
 tree is never modified. Answers are cached under `.provenflow/cache/` by the hash of the prompt,
@@ -1509,6 +1554,35 @@ Commit the file at the root of the code base. Reviews then use it:
 On the pull request itself, a finding answered as a false positive is listed in the summary with the
 `ignore` entry that accepts it, the answer's first sentence as its `reason`, ready to paste into
 provenflow.config.json.
+
+### Calibrating the review: `pflow calibrate-review`
+
+```sh
+pflow feedback owner/repo                       # the answers, into provenflow-feedback.json
+pflow extract .                                 # a report of the code as it is, in .provenflow/extract
+pflow calibrate-review .                        # what they say, and the exemplars
+pflow calibrate-review . --write                # the same, written into provenflow.config.json
+pflow calibrate-review . --report .provenflow/extract --report ../old-run/report.json
+```
+
+It turns what the reviews learnt into config that stays, and into examples for the LLM:
+
+- **Rules.** A table of every answered rule of the running minor version, with its precision
+  (real of decided) and its fixed share (fixed of real). A rule below `review.minPrecision` or
+  `review.minFixed` goes to `review.rules` as `summary`, as placeFindings would place it now; the
+  config then keeps it there after a new release resets the answers. A rule the config sets
+  `inline` is left alone.
+- **Preconditions.** Each finding answered as a false positive (any version) that the current
+  report still has gets an `ignore` entry for that rule, subject and file, with the answer's first
+  sentence and the pull request as its reason: the rule stops applying there and keeps applying
+  everywhere else. Entries already in `ignore` are not repeated.
+- **Exemplars.** The verified patches of the reports (`--report`, a folder or a report.json;
+  default `.provenflow/extract`, whose findings are also the current ones) become few-shot
+  examples for the LLM's fixes, two per language and rule: those whose finding was answered as
+  fixed first, then the shortest. They go to `.provenflow/exemplars.json`, which the fix prompts read.
+
+Without `--write` it only writes the exemplars and prints the table and the counts. It needs
+answers or a report; with neither it exits 2.
 
 ### The GitHub Action
 
@@ -1659,6 +1733,47 @@ notes say how many were skipped and where, such as
 Storage is up to each tool, so records written elsewhere need a step that copies them to
 `.agent-trace/` or adds them as notes. `content_hash` is not used.
 
+#### Deontic policies for agent-written code
+
+`agents.deontic` states what the lines coding agents wrote must not do, or must come with, in the
+forms of `.pflow` policies. `pflow review --base` checks them on every change with agent-written
+lines (the Action included), whatever the baseline:
+
+```json
+"agents": {
+  "deontic": [
+    { "name": "locked_deps", "forbidden": "new-dependency", "unless": ["lockfile-changed", "osv-checked"] },
+    { "forbidden": "unknown-state-write", "severity": "warning", "reason": "Parse the status into one of its values first." },
+    { "forbidden": "facade-bypass" },
+    { "obligated": "test-changed", "before": "dynamic-import" }
+  ]
+}
+```
+
+| event (on agent-written lines) | what it is |
+| --- | --- |
+| `unknown-state-write` | a state variable set to a computed value, a state the models cannot know |
+| `new-dependency` | a dependency added to `package.json`, `requirements*.txt`, `pyproject.toml`, `Cargo.toml` or `go.mod` (compared with the base) |
+| `facade-bypass` | an import that goes around another package's entry module (`facade-bypassed`) |
+| `dynamic-import` | `import(name)` or `require(name)` with a computed name |
+
+| condition (for the whole change) | holds when |
+| --- | --- |
+| `lockfile-changed` | a lockfile changed (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`, `Cargo.lock`, `go.sum`…) |
+| `osv-checked` | the run asked osv.dev (`--osv`, `advisories.osv`) and it reports nothing on the dependency |
+| `test-changed` | a test file changed |
+
+- `forbidden` an event, `unless` every condition holds: `FORBIDDEN e UNLESS c1 AND c2`.
+- `obligated` a condition `before` an event: when the event occurs, the condition must hold for
+  the change (`OBLIGATED c BEFORE e`). Without `before`, on every change with agent-written lines.
+- A violation is an `agent-policy-violated` finding, at `severity` (default `error`, which fails
+  the check), with the policy's `reason` as its fix and a short counterexample: the agent's
+  change, the event and where it is, each condition that does not hold, the policy violated. It
+  shows in the GitHub comment and the Azure DevOps thread, and as a code flow in SARIF.
+- A policy that is not well formed (both or neither of `forbidden` and `obligated`, `unless`
+  without `forbidden`, `before` without `obligated`, an unknown name) stops the review with an
+  error, rather than letting changes through unchecked.
+
 ## Coding agents: MCP server, hooks, setup steps
 
 The same checks can run inside a coding agent's loop, so that it fixes findings before the pull
@@ -1672,11 +1787,40 @@ request exists (recipes in `examples/ci/`):
     (copies with other names, and functions sharing most tokens). To reuse a helper instead of
     writing it again.
   - `review_changes`: the findings on the lines changed since a revision (default HEAD: the
-    uncommitted work).
-  - `propose_fix`: the analysis's verified fix for one finding, as a diff.
+    uncommitted work), with the RepairFeedback of those to fix.
+  - `propose_fix`: the analysis's verified fix for one finding, as a diff; with `llm`
+    (`anthropic:<model>`…), the LLM's fix, repaired against the checks' feedback up to `attempts`
+    times (default 3). Only a re-run of the analysis, the model checks and the build verifies it;
+    when none is verified, the RepairFeedback says why, for the agent to repair it itself.
+
+  Both answer in text and, as MCP `structuredContent`, in JSON: `review_changes` gives
+  `{ failing, findings: RepairFeedback[] }`, `propose_fix` gives
+  `{ verified, by, attempts, diff, feedback: RepairFeedback[] }`. A RepairFeedback is:
+
+  ```jsonc
+  {
+    "attempt": 2,                       // 0: the finding as reported; n: the n-th rejected change
+    "finding": { "rule": "resource-leak", "subject": "Ticker interval this.timer", "file": "src/ticker.ts", "line": 7 },
+    "outcome": "still-reported",        // reported | edit-mismatch | still-reported | regression | build-failed
+    "summary": "The change leaves the finding: ...",
+    "violations": [{
+      "rule": "resource-leak", "message": "...", "file": "src/ticker.ts", "line": 7,
+      "property": "never_leaked := !(state = leaked)",
+      "mustNotReach": ["leaked"],         // or "mustHold": "<expression>"
+      "counterexample": [{ "state": "idle" }, { "state": "held", "event": "start", "file": "src/ticker.ts", "line": 7 }, { "state": "leaked", "event": "start" }]
+    }],
+    "diagnostics": [{ "check": "type check", "command": "tsc --noEmit", "output": "..." }],  // a failing build or test
+    "allowedNextEdits": {
+      "files": ["src/ticker.ts"],
+      "spans": [{ "file": "src/ticker.ts", "from": 1, "to": 37 }],
+      "invariants": ["never_leaked := !(state = leaked)", "..."]  // the model's properties that hold now and must keep holding
+    },
+    "rejected": [{ "file": "src/ticker.ts", "search": "...", "replace": "..." }]  // the edits of the rejected change
+  }
+  ```
 - **Claude Code hooks** (`examples/ci/claude-settings.json`).
   - `pflow hook post-edit` runs after each Edit/Write: the findings on the uncommitted lines of the
-    file just written go back to Claude (exit code 2).
+    file just written go back to Claude (exit code 2), with their RepairFeedback.
   - `pflow hook stop` keeps Claude working until the uncommitted changes have no error or warning.
   - Analysers and replays are skipped for speed, and the last run is kept in `.provenflow/state`, so
     each hook re-analyses only what changed.
