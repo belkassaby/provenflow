@@ -500,6 +500,29 @@ export const PATTERNS_CATALOGUE: Practice[] = [
         selected: true
     },
     {
+        id: 'agent-code-policies',
+        name: 'Policies for Agent-Written Code',
+        kind: 'principle',
+        summary: 'State what the lines a coding agent writes must not do, or must come with, as policies the review checks on every change.',
+        problem: 'A coding agent writes plausible code fast, and the reviewer reads it as if a colleague had: a new dependency without a lockfile, a value computed into a state variable, an import around a package\'s entry module all look ordinary in a diff. What a team would never let a person do unasked has to be checked, not hoped for.',
+        solution: 'Write the rules as deontic policies in provenflow.config.json (agents.deontic), in the forms of .pflow policies: FORBIDDEN an event UNLESS conditions hold, or OBLIGATED a condition BEFORE an event. The review finds the events on the lines agents wrote (commit trailers, Git AI notes, Agent Trace records) and reports each violation with its counterexample: the agent\'s change, the event and each condition that does not hold.',
+        use: 'In repositories where coding agents commit, for the changes a team wants a person to make or to see first: dependencies, state the models cannot follow, layering.',
+        avoid: 'Not for style: the coding standards already apply to every line, and stricter levels for agent lines are agents.failOn. A policy no change can satisfy only teaches people to bypass the review.',
+        example: {
+            file: 'provenflow.config.json',
+            before: `{\n    "agents": { "failOn": "warning" }\n}\n`,
+            after: `{\n    "agents": {\n        "deontic": [\n            { "forbidden": "new-dependency", "unless": ["lockfile-changed", "osv-checked"] },\n            { "forbidden": "unknown-state-write" },\n            { "forbidden": "facade-bypass" },\n            { "obligated": "test-changed", "before": "dynamic-import" }\n        ]\n    }\n}\n`
+        },
+        checks: 'On a review with a base revision, on the lines coding agents wrote: a state variable set to a computed value (unknown-state-write), a dependency added to package.json, requirements, pyproject.toml, Cargo.toml or go.mod (new-dependency), an import that goes around a package\'s entry module (facade-bypass), an import of a module named at run time (dynamic-import). Conditions hold for the whole change: a lockfile changed, the run asked osv.dev and it reports nothing on the dependency, a test file changed. A violation is an error by default, whatever the baseline.',
+        rules: ['agent-policy-violated'],
+        sources: [
+            { title: 'Deontic logic (Stanford Encyclopedia of Philosophy)', where: 'obligation, permission and prohibition', url: 'https://plato.stanford.edu/entries/logic-deontic/' },
+            { title: 'Agent Trace', where: 'attributing lines to AI', url: 'https://agent-trace.dev/' }
+        ],
+        related: ['facade'],
+        selected: true
+    },
+    {
         id: 'use-the-safe-api',
         name: 'Use the Safe API',
         kind: 'principle',
