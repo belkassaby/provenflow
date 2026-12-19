@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PROVENFLOW_VERSION } from '@provenflow/extract';
 import { serveMcp } from '../src/mcp.js';
 
 const QUALITY = fileURLToPath(new URL('../../extract/test/fixtures/quality', import.meta.url));
@@ -144,6 +145,23 @@ describe.skipIf(!built)('pflow commands (built CLI)', () => {
         const r = pflow(['extract', '.', '--no-analyzers', '--llm-repair-attempts', '0', '-q']);
         expect(r.status).not.toBe(0);
         expect(r.stderr).toMatch(/--llm-repair-attempts takes a whole number of 1 or more, not '0'/);
+    });
+
+    it('calibrate-review: rules to the summary, ignore entries and exemplars from the answers and the reports', () => {
+        const version = PROVENFLOW_VERSION;
+        const labels = ['a', 'b', 'c', 'd', 'e'].map((s, i) => ({ key: `flag-argument|${s}|src/x.ts`, rule: 'flag-argument', verdict: i ? 'false-positive' : 'fixed', reply: 'Not used that way.', pull: 3, version }));
+        writeFileSync(join(dir, 'answers.json'), JSON.stringify({ repository: 'o/r', labels }));
+        const finding = { rule: 'flag-argument', category: 'practice', severity: 'info', subject: 'b', message: 'm', fix: 'f', loc: { file: 'src/x.ts', line: 1 }, source: 'analysis', suggestedPatch: { diff: '+fixed', verified: true, note: 'ok' } };
+        writeFileSync(join(dir, 'report.json'), JSON.stringify({ findings: [finding] }));
+        const r = pflow(['calibrate-review', '.', '--feedback', 'answers.json', '--report', 'report.json', '--write', '--config', 'calibrated.json']);
+        expect(r.status).toBe(0);
+        expect(r.stdout).toMatch(/\| flag-argument \| 5 \| 4 \| 1 \| 0 \| 20% \| 100% \| \*\*summary\*\*/);
+        expect(JSON.parse(readFileSync(join(dir, 'calibrated.json'), 'utf8'))).toEqual({
+            review: { rules: { 'flag-argument': 'summary' } },
+            ignore: [{ rule: 'flag-argument', subject: 'b', file: 'src/x.ts', reason: 'Not used that way. (#3)' }]
+        });
+        expect(JSON.parse(readFileSync(join(dir, '.provenflow/exemplars.json'), 'utf8')).exemplars).toMatchObject([{ rule: 'flag-argument', diff: '+fixed', accepted: false }]);
+        expect(pflow(['calibrate-review', '.', '--feedback', 'none.json', '--report', 'none.json']).status).toBe(2);
     });
 
     it('compare: the quality of two versions side by side', () => {

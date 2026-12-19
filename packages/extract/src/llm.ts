@@ -23,6 +23,7 @@ import { parseDiagram, serializeDiagram } from '@provenflow/language';
 import { formatLocation, type Facts, type StateWriteFact } from './ir.js';
 import type { ExtractedModel, Finding } from './models.js';
 import { verifyProposals, type Baseline, type BuildCheck, type Edit, type Proposal, type Rerun, type RerunResult } from './fixes.js';
+import { exemplarPrompt, exemplarsFor, readExemplars, type Exemplar } from './review-calibration.js';
 import { DEFAULT_REPAIR_ATTEMPTS, patchFeedback, recordingRerun, repairLoop, repairPrompt, type RepairFeedback } from './repair.js';
 
 export type { Edit, Rerun } from './fixes.js';
@@ -178,6 +179,7 @@ export async function proposeFixFor(f: Finding, root: string, provider: LlmProvi
         ...(f.counterexample && f.counterexample.length > 1 ? [`How it goes wrong (counterexample, as calls in the code):\n${f.counterexample.map((c, i) => `${i}. ${c.event ? `${c.event} -> ` : ''}${c.state}${c.loc ? ` (${c.loc.file}:${c.loc.line})` : ''}`).join('\n')}`] : []),
         whole !== undefined && whole.split('\n').length <= 600 ? `--- ${f.loc.file} (whole file, with line numbers for reference)\n${numbered(whole)}` : `--- ${f.loc.file} around line ${f.loc.line}\n${excerpt(root, f.loc.file, f.loc.line, 60)}`,
         ...others.map(file => `--- ${file} (related)\n${excerpt(root, file, (f.related ?? []).find(r => r.file === file)!.line, 25)}`),
+        ...exemplarPrompt(exemplarsFor(context.exemplars ?? readExemplars(root), f)),
         ...repairPrompt(context.history ?? []),
         'Implement the suggested fix with the smallest change that makes the finding go away without introducing another problem, and that still compiles. Keep the style of the code.',
         'Answer with exact search/replace edits: each search is copied verbatim from the file (without the line numbers), is long enough to occur exactly once, and replace is its new text.',
@@ -188,9 +190,10 @@ export async function proposeFixFor(f: Finding, root: string, provider: LlmProvi
     return edits.length > 0 ? { finding: f, edits, explanation: answer?.explanation ?? '', by: provider.name } : undefined;
 }
 
-/** What else the fix prompt carries: the feedback of rejected attempts. */
+/** What else the fix prompt carries: the feedback of rejected attempts, and earlier verified fixes of the rule (default: those of `pflow calibrate-review`). */
 export interface FixPromptContext {
     history?: RepairFeedback[];
+    exemplars?: Exemplar[];
 }
 
 function readFileText(root: string, file: string): string | undefined {
@@ -204,12 +207,14 @@ function readFileText(root: string, file: string): string | undefined {
 /** Proposals from the LLM for the first `limit` warnings/errors without a patch yet (verified by the caller). */
 export async function proposeFixes(findings: Finding[], root: string, provider: LlmProvider, limit = 5): Promise<Proposal[]> {
     const proposals: Proposal[] = [];
+    const exemplars = readExemplars(root);
     for (const f of findings.filter(x => x.loc && x.severity !== 'info' && !x.suggestedPatch).slice(0, limit)) {
         const locs = [f.loc!, ...(f.related ?? [])].filter((l, i, all) => all.findIndex(x => x.file === l.file && Math.abs(x.line - l.line) < 20) === i).slice(0, 3);
         const user = [
             `Finding (${f.rule}): ${f.message}`,
             `Suggested direction: ${f.fix}`,
             ...locs.map(l => `--- ${l.file} around line ${l.line}\n${excerpt(root, l.file, l.line, 30)}`),
+            ...exemplarPrompt(exemplarsFor(exemplars, f)),
             'Propose the smallest change that fixes it, as exact search/replace edits (search must be copied verbatim from the file, without line numbers, and occur once).',
             'Answer: {"edits": [{"file": "...", "search": "...", "replace": "..."}], "explanation": "..."}'
         ].join('\n\n');

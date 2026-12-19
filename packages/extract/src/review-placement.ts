@@ -7,7 +7,7 @@
 import type { IgnoreRule, ReviewConfig } from './config.js';
 import { findingKey } from './incremental.js';
 import type { Finding } from './models.js';
-import { fixedShare, labelRows, rulePrecision, type ReviewFeedback, type ReviewLabel } from './review-feedback.js';
+import { fixedShare, labelRows, rulePrecision, type LabelRow, type ReviewFeedback, type ReviewLabel } from './review-feedback.js';
 import { PROVENFLOW_VERSION, sameMinor } from './version.js';
 
 export const DEFAULT_MIN_PRECISION = 0.5;
@@ -50,17 +50,25 @@ function summaryReason(f: Finding, disputed: ReviewLabel | undefined, low: strin
  */
 function lowPrecisionRules(labels: ReviewLabel[], config: ReviewConfig): Map<string, string> {
     const low = new Map<string, string>();
-    const minAnswers = config.minAnswers ?? DEFAULT_MIN_ANSWERS;
     for (const row of labelRows(labels)) {
-        const precision = rulePrecision(row, minAnswers);
-        const fixed = fixedShare(row, minAnswers);
-        if (precision !== undefined && precision < (config.minPrecision ?? DEFAULT_MIN_PRECISION)) {
-            low.set(row.rule, `${row.rule}: ${Math.round(precision * 100)}% of its answered findings in this version were real`);
-        } else if (fixed !== undefined && fixed < (config.minFixed ?? DEFAULT_MIN_FIXED)) {
-            low.set(row.rule, `${row.rule}: ${Math.round(fixed * 100)}% of its real findings answered in this version were fixed, the rest set aside`);
-        }
+        const reason = ruleStanding(row, config);
+        if (reason) low.set(row.rule, reason);
     }
     return low;
+}
+
+/** Why a rule's findings go to the summary, from the answers to them (one row of labelRows), or undefined when they stay inline. */
+export function ruleStanding(row: LabelRow, config: ReviewConfig = {}): string | undefined {
+    const minAnswers = config.minAnswers ?? DEFAULT_MIN_ANSWERS;
+    const precision = rulePrecision(row, minAnswers);
+    const fixed = fixedShare(row, minAnswers);
+    if (precision !== undefined && precision < (config.minPrecision ?? DEFAULT_MIN_PRECISION)) {
+        return `${row.rule}: ${Math.round(precision * 100)}% of its answered findings in this version were real`;
+    }
+    if (fixed !== undefined && fixed < (config.minFixed ?? DEFAULT_MIN_FIXED)) {
+        return `${row.rule}: ${Math.round(fixed * 100)}% of its real findings answered in this version were fixed, the rest set aside`;
+    }
+    return undefined;
 }
 
 export function placementMarkdown(summary: Placement['summary']): string {
@@ -96,7 +104,8 @@ export function disputedMarkdown(labels: ReviewLabel[], current: Set<string>): s
     ].join('\n');
 }
 
-function firstSentence(text: string): string {
+/** The first sentence of a reply, at most 240 characters: the reason of an `ignore` entry. */
+export function firstSentence(text: string): string {
     const first = text.trim().split(/(?<=[.!?])\s/)[0] ?? '';
     return first.length > 240 ? `${first.slice(0, 237)}...` : first;
 }

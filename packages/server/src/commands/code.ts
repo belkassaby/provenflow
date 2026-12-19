@@ -64,6 +64,7 @@ export async function analysisOptions(values: Values, defaults: { analyzers: boo
         llm: values.llm ? logged(providerFromSpec(values.llm), line => console.error(line)) : undefined,
         llmFixes: Number(values['llm-fixes']),
         llmRepairAttempts: repairAttempts(values['llm-repair-attempts']),
+        verifyMutation: values['verify-mutation'],
         quickFixes: values.fix ? 50 : 0,
         analyzers: values['no-analyzers'] ? false : values.analyzers || defaults.analyzers,
         confirm: !values['no-confirm'],

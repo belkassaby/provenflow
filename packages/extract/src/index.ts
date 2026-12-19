@@ -13,6 +13,8 @@ export { detectChecks, runChecks, type CheckCommand, type CheckResult } from './
 export * from './review.js';
 export * from './review-feedback.js';
 export * from './review-placement.js';
+export * from './review-calibration.js';
+export * from './mutation-gate.js';
 export * from './review-summary.js';
 export { azureBase, azureDescription, azureMarkdown, azureTargetFromEnv, publishAzureReview, publishAzureStatus, type AzurePublishResult, type AzureReview, type AzureState, type AzureTarget } from './azure-devops.js';
 export * from './version.js';

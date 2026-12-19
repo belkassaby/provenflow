@@ -100,6 +100,8 @@ export interface SuggestedPatch {
     touches?: { variable: string; adds?: string[]; removes?: string[] };
     /** The repair loop: how many patches were tried, and why each rejected one was rejected (repair.ts). */
     repair?: { attempts: number; feedback: import('./repair.js').RepairFeedback[] };
+    /** `--verify-mutation`: whether the tests kill the mutants of the lines the patch writes (mutation-gate.ts). */
+    mutation?: import('./mutation-gate.js').PatchMutation;
 }
 
 /** A model re-extracted from the changed code. */

@@ -25,6 +25,7 @@ import { changedFiles, findingKey, fingerprints, isToolFinding, settingsKey, tou
 import { findTool } from './tools/process.js';
 import { materialize } from './tools/workspace.js';
 import { cachedProvider, metered, resolveDynamicWrites, suggestAndRepairFixes, suggestProperties, type LlmLog, type LlmProvider, type LlmUsage } from './llm.js';
+import { mutationGate } from './mutation-gate.js';
 import { buildStateMachines } from './machines.js';
 import type { CodeProof, ExtractedModel, Finding } from './models.js';
 import { analyseParadigm, type ParadigmProfile } from './paradigm.js';
@@ -56,6 +57,8 @@ export interface ExtractOptions {
     llmFixes?: number;
     /** Patches the LLM may try per finding, the first included, each rejected one repaired against its RepairFeedback (default 3). */
     llmRepairAttempts?: number;
+    /** Mutation-test the verified patches (the first five): a patch whose lines no test checks is not verified (mutation-gate.ts). */
+    verifyMutation?: boolean;
     /** Propose deterministic quick fixes (verified by re-running the checks) for up to N findings (0: none). */
     quickFixes?: number;
     /** Where LLM answers are cached (default: <root>/.provenflow/cache). */
@@ -270,7 +273,7 @@ function startRun(folder: string, options: ExtractOptions): Run {
     const files = [...listed, ...restored].sort();
     const readFile = (file: string) => options.overrides?.get(file) ?? readSafe(join(root, file));
     const prints = options.rerunOf ? {} : fingerprints(files, readFile);
-    const settings = settingsKey(config, { quickFixes: options.quickFixes ?? 0, llm: options.llm?.name, llmFixes: options.llmFixes ?? 0, llmRepairAttempts: options.llmRepairAttempts, analyzers: options.analyzers !== false, confirm: options.confirm !== false, buildChecks: options.buildChecks !== false, nuxmv: !!options.checker });
+    const settings = settingsKey(config, { quickFixes: options.quickFixes ?? 0, llm: options.llm?.name, llmFixes: options.llmFixes ?? 0, llmRepairAttempts: options.llmRepairAttempts, verifyMutation: !!options.verifyMutation, analyzers: options.analyzers !== false, confirm: options.confirm !== false, buildChecks: options.buildChecks !== false, nuxmv: !!options.checker });
     const previous = !options.rerunOf && options.previous?.settings === settings ? options.previous : undefined;
     return {
         root,
@@ -419,7 +422,14 @@ async function fixesPhase(run: Run, initial: Finding[], inputs: FixInputs): Prom
         inputs.record(fixed.log);
         findings = fixed.findings;
     }
-    return { findings, log, checks: [...detected.build, ...detected.test].map(c => `${c.name}: ${c.command}`) };
+    return { findings: await mutationPhase(run, findings), log, checks: [...detected.build, ...detected.test].map(c => `${c.name}: ${c.command}`) };
+}
+
+/** With --verify-mutation, the verified patches mutation-tested (a rerun of a patch is not). */
+async function mutationPhase(run: Run, findings: Finding[]): Promise<Finding[]> {
+    if (!run.options.verifyMutation || run.options.rerunOf) return findings;
+    await run.progress('fixes', 'Mutation-testing the verified patches: do the tests notice a wrong line?');
+    return mutationGate(run.root, findings, run.config, { files: run.files });
 }
 
 /** The quick fixes and analyser autofixes to verify, for the findings without a proposal (new ones only, on an incremental run). */
