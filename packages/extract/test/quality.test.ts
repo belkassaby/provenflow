@@ -167,6 +167,7 @@ describe('Cognitive Complexity (whitepaper examples)', () => {
 describe('naming', () => {
     it('recognises styles and rewrites names', () => {
         expect(['userName', 'UserName', 'user_name', 'USER_NAME', 'user', 'URL', 'User_name'].map(shapeOf)).toEqual(['camelCase', 'PascalCase', 'snake_case', 'SCREAMING_SNAKE_CASE', 'lower', 'upper', 'mixed']);
+        expect(['runProgress$', 'changed$', 'Store$', '$event'].map(shapeOf)).toEqual(['camelCase', 'lower', 'PascalCase', 'lower']);
         expect(restyle('parse_order_line', 'camelCase')).toBe('parseOrderLine');
         expect(restyle('parseHTTPRequest', 'snake_case')).toBe('parse_http_request');
         expect(dominant([...Array(9).fill({ name: 'do_it_now' }), { name: 'doItNow' }])).toBe('snake_case');

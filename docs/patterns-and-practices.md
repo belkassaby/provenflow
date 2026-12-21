@@ -26,6 +26,7 @@ What `pflow extract` and the editor's Code base review check, entry by entry. Se
 | [Finish What You Start](#finish-what-you-start) | principle | `resource-leak`, `release-not-guaranteed` | on |
 | [Shared State Is Incorrect State](#shared-state-is-incorrect-state) | principle | `stale-write-after-await` | on |
 | [Await Every Promise](#await-every-promise) | principle | `floating-promise`, `async-foreach`, `async-promise-executor` | on |
+| [Recheck Cancellation After Await](#recheck-cancellation-after-await) | principle | `commit-after-cancel` | on |
 | [Use the Safe API](#use-the-safe-api) | principle | `deprecated-buffer-constructor`, `string-timer`, `insecure-random`, `weak-password-hash`, `tls-verification-disabled`, `unsafe-yaml-load`, `unsafe-deserialization`, `subprocess-shell`, `insecure-temp-file`, `naive-utc-datetime`, `redos-regex` | on |
 | [Naming Things](#naming-things) | principle | `naming-convention`, `builtin-shadowing` | on |
 | [Test to Code](#test-to-code) | principle | `untested-complex-function`, `uncovered-change`, `change-without-test`, `mutant-survived` | on |
@@ -814,6 +815,43 @@ async function checkout(cart: Cart) {
 **What ProvenFlow checks.** With the TypeScript type checker, reports calls whose value is a promise used as a statement without await, return, void, .catch or a rejection handler (tests left out); on the syntax tree, forEach with an async callback and new Promise with an async executor. Rules: `floating-promise`, `async-foreach`, `async-promise-executor`.
 
 **Sources.** [typescript-eslint](https://typescript-eslint.io/rules/no-floating-promises/), no-floating-promises, no-misused-promises; [ESLint](https://eslint.org/docs/latest/rules/no-async-promise-executor), no-async-promise-executor; [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 24: Dead Programs Tell No Lies. Related: [Dead Programs Tell No Lies](#dead-programs-tell-no-lies), [Shared State Is Incorrect State](#shared-state-is-incorrect-state).
+
+### Recheck Cancellation After Await
+
+`recheck-cancellation-after-await` · **An async operation that can be cancelled checks for it again after its last await, right before it changes anything.**
+
+A cancel can come at any await. A function that checks its AbortSignal once, before a long inference or request, and then writes the results, still writes them when the user pressed Cancel while it waited: the regions appear, the drawn prompt is replaced, the selection changes, as if Cancel had not been pressed. Passing the signal to the awaited call does not close the gap: the call can finish its work, resolve, and leave the abort to nobody.
+
+**How it works.** Check again after the last await and right before the first write (signal.throwIfAborted(), or return when signal.aborted). When a run writes in several places, compute everything first, check once, then apply the writes together, so that a cancel leaves either all of them or none.
+
+**When to use it.** For every async function that takes an AbortSignal or a cancellation token, or reads a cancelled flag, and changes state other code sees: fields, a store, the DOM, files.
+
+**When not to.** Cleanup that must run however the operation ends (resetting a busy flag, closing a handle) belongs in finally and needs no check.
+
+Before:
+
+```ts
+async segment(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const regions = await this.model.run(this.image);
+    this.store.setRegions(regions); // runs even if cancelled during run()
+}
+```
+
+After:
+
+```ts
+async segment(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const regions = await this.model.run(this.image);
+    signal.throwIfAborted();
+    this.store.setRegions(regions);
+}
+```
+
+**What ProvenFlow checks.** On the TypeScript and JavaScript syntax tree, in each async function that checks for cancellation (.aborted, .throwIfAborted(), .isCancellationRequested, a cancelled flag): a statement that writes outside the function (a field or outer variable set to a computed value, or a call named set…, add…, commit…, apply…, update…, remove…, push… on one, or a free function so named) after an await, with no check between the await and the write, following the code in order (nested functions apart; catch and finally blocks are cleanup). Reported once per function. Rules: `commit-after-cancel`.
+
+**Sources.** [MDN](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/throwIfAborted), AbortSignal: throwIfAborted(); [Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads), Cancellation in Managed Threads; [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 33: Breaking Temporal Coupling. Related: [Await Every Promise](#await-every-promise), [Shared State Is Incorrect State](#shared-state-is-incorrect-state).
 
 ### Use the Safe API
 

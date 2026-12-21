@@ -35,6 +35,7 @@ import { selectFindings, selectionNotes, selectPatterns } from './catalogue/inde
 import { isTestFile, listProjectFiles, listSourceFiles, matchesAny, SCRIPT_EXTENSIONS, sourceFilter } from './scan.js';
 import { securityFindings, securityScanned } from './security/index.js';
 import { taintEnabled, taintFindings, withoutTaintDuplicates } from './taint.js';
+import { withoutConstantHtml } from './constant-html.js';
 import { extractTreeSitter, TREE_SITTER_EXTENSIONS } from './treesitter/frontend.js';
 import { extractTypeScript } from './typescript-frontend.js';
 import { scriptTaintFlows } from './typescript-taint.js';
@@ -156,7 +157,7 @@ export async function extractProject(folder: string, options: ExtractOptions = {
         ...securityPhase(run),
         ...verification.findings,
         ...taint,
-        ...tools.findings,
+        ...withoutConstantHtml(tools.findings, run.readFile),
         ...drift.findings
     ]);
     findings = withoutTaintDuplicates(selectFindings(applyIgnores(gradePatternFindings(findings, instances), config), config)).sort(bySeverity);

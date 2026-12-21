@@ -64,3 +64,17 @@ export class Badge extends Widget {
 export function draw(shape: string, override: boolean): string {
     return override ? shape.toUpperCase() : shape; // override is a parameter here, not a modifier
 }
+
+// Called with a literal: the call does not say what true means.
+export function scan(path: string, deep: boolean): string {
+    return deep ? `${path}/**` : path;
+}
+export const tree = (root: string) => scan(root, true);
+
+// Every call passes a variable named for the choice, as the reference implementation does.
+function step(frame: number, reverse: boolean): number {
+    return reverse ? frame - 1 : frame + 1;
+}
+export function walk(frames: number[], reverse: boolean): number[] {
+    return frames.map(f => step(f, reverse));
+}

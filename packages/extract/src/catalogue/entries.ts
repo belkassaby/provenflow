@@ -476,6 +476,30 @@ export const PATTERNS_CATALOGUE: Practice[] = [
         selected: true
     },
     {
+        id: 'recheck-cancellation-after-await',
+        name: 'Recheck Cancellation After Await',
+        kind: 'principle',
+        summary: 'An async operation that can be cancelled checks for it again after its last await, right before it changes anything.',
+        problem: 'A cancel can come at any await. A function that checks its AbortSignal once, before a long inference or request, and then writes the results, still writes them when the user pressed Cancel while it waited: the regions appear, the drawn prompt is replaced, the selection changes, as if Cancel had not been pressed. Passing the signal to the awaited call does not close the gap: the call can finish its work, resolve, and leave the abort to nobody.',
+        solution: 'Check again after the last await and right before the first write (signal.throwIfAborted(), or return when signal.aborted). When a run writes in several places, compute everything first, check once, then apply the writes together, so that a cancel leaves either all of them or none.',
+        use: 'For every async function that takes an AbortSignal or a cancellation token, or reads a cancelled flag, and changes state other code sees: fields, a store, the DOM, files.',
+        avoid: 'Cleanup that must run however the operation ends (resetting a busy flag, closing a handle) belongs in finally and needs no check.',
+        example: {
+            file: 'example.ts',
+            before: `async segment(signal: AbortSignal) {\n    signal.throwIfAborted();\n    const regions = await this.model.run(this.image);\n    this.store.setRegions(regions); // runs even if cancelled during run()\n}\n`,
+            after: `async segment(signal: AbortSignal) {\n    signal.throwIfAborted();\n    const regions = await this.model.run(this.image);\n    signal.throwIfAborted();\n    this.store.setRegions(regions);\n}\n`
+        },
+        checks: 'On the TypeScript and JavaScript syntax tree, in each async function that checks for cancellation (.aborted, .throwIfAborted(), .isCancellationRequested, a cancelled flag): a statement that writes outside the function (a field or outer variable set to a computed value, or a call named set…, add…, commit…, apply…, update…, remove…, push… on one, or a free function so named) after an await, with no check between the await and the write, following the code in order (nested functions apart; catch and finally blocks are cleanup). Reported once per function.',
+        rules: ['commit-after-cancel'],
+        sources: [
+            { title: 'MDN', where: 'AbortSignal: throwIfAborted()', url: 'https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/throwIfAborted' },
+            { title: 'Microsoft Learn', where: 'Cancellation in Managed Threads', url: 'https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads' },
+            pragmatic('Topic 33: Breaking Temporal Coupling')
+        ],
+        related: ['await-every-promise', 'shared-state'],
+        selected: true
+    },
+    {
         id: 'use-the-safe-api',
         name: 'Use the Safe API',
         kind: 'principle',

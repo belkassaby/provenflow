@@ -3,6 +3,7 @@
  * typescript-issues.ts has the checks that need one). Each check looks at one kind of node.
  */
 import ts from 'typescript';
+import { writeAfterCancel } from './bugs-typescript-cancel.js';
 import { aloneOnLines, deleteLines, isPasswordName, isSecretName, nestedQuantifier, shorten, type Bug, type TextEdit } from './bug.js';
 
 export const TYPESCRIPT_FILES = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
@@ -406,6 +407,12 @@ function callExpression(node: ts.Node, ctx: Ctx): void {
     if (call.expression.getText(ctx.sf) === 'Math.random' && namesAround(call, ctx).some(isSecretName)) report(ctx, 'insecure-random', call);
 }
 
+/** A write after an await with no cancellation check since, in an async function that checks for cancellation. */
+function commitAfterCancel(node: ts.Node, ctx: Ctx): void {
+    const found = writeAfterCancel(node as ts.FunctionLikeDeclaration);
+    if (found) report(ctx, 'commit-after-cancel', found.write, { code: `${shorten(found.write.getText(ctx.sf))} (after the await at line ${lineAt(ctx, found.after.getStart(ctx.sf))})` });
+}
+
 const CHECKS = new Map<ts.SyntaxKind, Check[]>([
     [K.BinaryExpression, [nanComparison, selfComparison, invalidTypeof, looseEquality, negatedRelation, selfAssignment, tlsDisabled]],
     [K.PropertyAssignment, [tlsDisabled]],
@@ -425,5 +432,9 @@ const CHECKS = new Map<ts.SyntaxKind, Check[]>([
     [K.DebuggerStatement, [debuggerStatement]],
     [K.NewExpression, [newExpression]],
     [K.CallExpression, [callExpression]],
-    [K.RegularExpressionLiteral, [regexLiteral]]
+    [K.RegularExpressionLiteral, [regexLiteral]],
+    [K.FunctionDeclaration, [commitAfterCancel]],
+    [K.FunctionExpression, [commitAfterCancel]],
+    [K.ArrowFunction, [commitAfterCancel]],
+    [K.MethodDeclaration, [commitAfterCancel]]
 ]);

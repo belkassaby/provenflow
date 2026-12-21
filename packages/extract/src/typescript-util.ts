@@ -73,3 +73,9 @@ export function skipParens(e: ts.Expression): ts.Expression {
 export function escape(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+/** The names a binding declares: `x`, `{ a, b: c }`, `[d, ...e]`. */
+export function bindingNames(n: ts.BindingName): string[] {
+    if (ts.isIdentifier(n)) return [n.text];
+    return n.elements.flatMap(e => (ts.isOmittedExpression(e) ? [] : bindingNames(e.name)));
+}

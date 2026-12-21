@@ -3,7 +3,8 @@
  * on a pull request is a verdict on its finding (a false positive, fixed, declined). The verdicts,
  * kept in a file, measure each rule (`pflow bench --labels`) and steer later reviews: a finding
  * answered as a false positive is not commented on again, and a rule answered mostly with false
- * positives goes to the summary instead of inline comments.
+ * positives, or whose real findings were mostly set aside, goes to the summary instead of inline
+ * comments. A 👎 on a comment nobody replied to counts as a false positive.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -59,25 +60,40 @@ export interface ReviewThreadComment {
     in_reply_to_id?: number;
     html_url?: string;
     created_at?: string;
+    /** GitHub's count of each reaction to the comment. */
+    reactions?: { '-1'?: number };
 }
 
-/** The labels of one pull request's review comments: the first reply that is not ProvenFlow's own. */
+/** The reply recorded for a finding answered with 👎 only. */
+export const THUMBS_DOWN_REPLY = 'False positive: answered with 👎 on the review comment.';
+
+/** The labels of one pull request's review comments: the first reply that is not ProvenFlow's own, or a 👎 on a comment nobody answered. */
 export function labelsFromComments(comments: ReviewThreadComment[], pull?: number): ReviewLabel[] {
+    const findings = findingComments(comments);
+    const labels = new Map<number, ReviewLabel>();
+    const label = (id: number, verdict: Verdict, reply: string, url?: string) => {
+        const { key, version } = findings.get(id)!;
+        labels.set(id, { key, rule: key.split('|')[0], verdict, reply: reply.slice(0, 400), pull, url, ...(version ? { version } : {}) });
+    };
+    const ordered = [...comments].sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id - b.id);
+    for (const c of ordered) {
+        const answers = c.in_reply_to_id !== undefined && findings.has(c.in_reply_to_id) && !labels.has(c.in_reply_to_id) && !commentKey(c.body ?? '');
+        if (answers) label(c.in_reply_to_id!, classifyReply((c.body ?? '').trim()), (c.body ?? '').trim(), c.html_url);
+    }
+    for (const c of comments) {
+        if (findings.has(c.id) && !labels.has(c.id) && (c.reactions?.['-1'] ?? 0) > 0) label(c.id, 'false-positive', THUMBS_DOWN_REPLY, c.html_url);
+    }
+    return [...labels.values()];
+}
+
+/** ProvenFlow's comments on findings, by id: the finding's key and the version that wrote it. */
+function findingComments(comments: ReviewThreadComment[]): Map<number, { key: string; version?: string }> {
     const findings = new Map<number, { key: string; version?: string }>();
     for (const c of comments) {
         const key = commentKey(c.body ?? '');
         if (key && !c.in_reply_to_id && key.includes('|')) findings.set(c.id, { key: findingKeyOfComment(key), version: commentVersion(c.body ?? '') });
     }
-    const labels = new Map<number, ReviewLabel>();
-    const ordered = [...comments].sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id - b.id);
-    for (const c of ordered) {
-        const finding = c.in_reply_to_id ? findings.get(c.in_reply_to_id) : undefined;
-        if (!finding || labels.has(c.in_reply_to_id!) || commentKey(c.body ?? '')) continue;
-        const reply = (c.body ?? '').trim();
-        const { key, version } = finding;
-        labels.set(c.in_reply_to_id!, { key, rule: key.split('|')[0], verdict: classifyReply(reply), reply: reply.slice(0, 400), pull, url: c.html_url, ...(version ? { version } : {}) });
-    }
-    return [...labels.values()];
+    return findings;
 }
 
 /** The labels of the last `limit` pull requests of a repository, and the head of its default branch, from the GitHub API. */
@@ -142,6 +158,12 @@ export function labelRows(labels: ReviewLabel[], findings?: Finding[]): LabelRow
         rows.set(l.rule, row);
     }
     return [...rows.values()].sort((a, b) => b.labelled - a.labelled || a.rule.localeCompare(b.rule));
+}
+
+/** Of the real findings people answered (fixed or set aside), the share they fixed; undefined below `min` answers. */
+export function fixedShare(row: Pick<LabelRow, 'fixed' | 'declined'>, min = 5): number | undefined {
+    const real = row.fixed + row.declined;
+    return real >= min ? row.fixed / real : undefined;
 }
 
 /** Of the findings people decided on (fixed or false positive), the share that was real; undefined below `min` decisions. */
