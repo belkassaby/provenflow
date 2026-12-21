@@ -17,7 +17,7 @@ tests:
 - duplicated code, including a function that re-implements one the project already has;
 - complexity (Cognitive Complexity and nesting, with each language's limits);
 - naming that drifts from the project's conventions;
-- imports of packages that are neither declared nor installed (hallucinated dependencies);
+- imports of packages that the manifest governing the file does not declare and that are not installed (hallucinated dependencies);
 - changed lines no test runs, or that no test checks (mutation testing).
 
 On a pull request it reports only what the change adds: against the base revision's analysis, and
@@ -807,14 +807,28 @@ that RxJS code gives observables (`changes$` is camelCase). The conventions appl
 
 | rule | severity | when |
 | --- | --- | --- |
-| `unknown-dependency` | error (warning when the project declares no dependencies at all) | A file imports a package that is neither declared nor installed: the import fails, and the name may have been invented. LLMs suggest packages that do not exist, and attackers register those names ("slopsquatting"). |
-| `undeclared-dependency` | warning | Installed but not declared: it only works because another dependency brings it in. |
+| `unknown-dependency` | error (warning for a TypeScript/JavaScript file when the project declares no dependencies at all) | A file imports a package that the manifest governing it does not declare, and that is not installed (TypeScript/JavaScript) or not in the manifest's lockfile (Python): the import fails, and the name may have been invented. LLMs suggest packages that do not exist, and attackers register those names ("slopsquatting"). |
+| `undeclared-dependency` | warning | Installed (`node_modules`, or the Python manifest's lockfile) but not declared: it only works because another dependency brings it in. |
+| `undeclared-script-dependencies` | info | A Python file imports packages, but neither a PEP 723 block nor any manifest from its folder up to the project root declares its dependencies, such as a helper script in a TypeScript repository. One note per file, with the block to add; whether the packages exist is not checked. |
 
 What is read for each language:
 - **TypeScript/JavaScript:** every `package.json` from the file's folder up, with workspace packages,
   `tsconfig` path aliases, ambient `declare module` and Node built-ins.
-- **Python:** `requirements*.txt`, `pyproject.toml` (PEP 621 and Poetry), `setup.cfg`/`setup.py` and
-  `Pipfile`; the standard library and what is installed come from `python3`.
+- **Python:** the manifest that governs each file, the message names it:
+  1. the file's own [PEP 723](https://peps.python.org/pep-0723/) block (`# /// script` …
+     `# dependencies = [...]` … `# ///`), which `uv run`, `pipx run` and `hatch run` install from;
+  2. otherwise the nearest folder, from the file's folder up to the project root, with a
+     `requirements*.txt`/`.in`, a `pyproject.toml` with a `[project]`, `[tool.poetry]` or
+     `[dependency-groups]` table (one that only configures tools does not count), a `setup.cfg`
+     with `install_requires`, a `setup.py` or a `Pipfile`.
+
+  Names are compared as PEP 503 normalises them, with the usual import names of distributions
+  named differently (`yaml` → `pyyaml`, `PIL` → `pillow`, `sklearn` → `scikit-learn`). The standard
+  library is a fixed list (Python 3, removed modules included). What is installed is what the
+  `uv.lock`, `poetry.lock` or `pdm.lock` beside the manifest installs. Neither `python3` on the
+  PATH nor a virtual environment is read: they differ from one machine to the next (an IDE and CI
+  would disagree, and baselines and review answers with them), and a package missing there says
+  nothing about whether its name exists.
 - **Go:** `go.mod`.
 
 #### Dependency risks (OSV, licences)

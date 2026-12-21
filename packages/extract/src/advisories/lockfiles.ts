@@ -126,6 +126,11 @@ function tomlPackages(text: string, file: string, ecosystem: OsvEcosystem): Lock
     });
 }
 
+/** The names of the packages a uv.lock, poetry.lock or pdm.lock installs from a registry. */
+export function lockedNames(text: string): string[] {
+    return tomlPackages(text, '', 'PyPI').map(p => p.name);
+}
+
 /** requirements.txt: pinned lines (`name==version`). */
 function requirements(text: string, file: string): LockedPackage[] {
     return text.split('\n').flatMap((raw, i) => {

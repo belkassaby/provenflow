@@ -424,7 +424,7 @@ review bots above do not prove, it now has:
 - **Complexity:** Cognitive Complexity and nesting, measured in all 15 languages, with each
   language's limits ([coding-standards.md](coding-standards.md)).
 - **Naming:** against the project's own conventions or the style guide.
-- **Dependencies:** imports of packages that are neither declared nor installed.
+- **Dependencies:** imports of packages that the manifest governing the file does not declare and that are not installed.
 - **Tests:** coverage reports and mutation testing of the changed lines.
 - **Gating what is new:** a baseline that can only shrink, new-code gating against the base
   revision, and a stricter rule for lines written by coding agents.
