@@ -1,24 +1,24 @@
 import { AstUtils, type AstNode, type ValidationAcceptor, type ValidationChecks } from 'langium';
 import {
     isBinaryExpression,
-    isBooleanValue,
     isEnumType,
-    isIntegerValue,
     isNameReference,
     isPathQuantifiedExpression,
     isRangeType,
     isUnaryExpression,
+    isUnknownValue,
     type Attribute,
-    type AttributeValue,
     type Diagram,
     type Expression,
     type Fairness,
+    type Policy,
     type Specification,
     type State,
     type Transition,
     type Variable,
     type StateDiagramAstType
 } from './generated/ast.js';
+import { labelProblem, policyOperatorProblem, policyShapeProblems, typeProblem, unknownGuardReads } from './policy-validation.js';
 import type { StateDiagramServices } from './state-diagram-module.js';
 
 const LTL_OPERATORS = new Set(['G', 'F', 'X', 'U', 'V', 'Y', 'Z', 'H', 'O', 'S', 'T']);
@@ -46,7 +46,8 @@ export function registerValidationChecks(services: StateDiagramServices): void {
         Specification: validator.checkSpecification,
         Variable: validator.checkVariable,
         Transition: validator.checkTransition,
-        Fairness: validator.checkFairness
+        Fairness: validator.checkFairness,
+        Policy: validator.checkPolicy
     };
     registry.register(checks, validator);
 }
@@ -176,24 +177,8 @@ export class StateDiagramValidator {
             }
             assigned.add(attribute.name);
 
-            const value = assignment.value;
-            const type = attribute.type;
-            if (type.$type === 'BooleanType') {
-                if (!isBooleanValue(value)) {
-                    accept('error', `'${attribute.name}' is boolean: expected TRUE or FALSE.`, { node: value });
-                }
-            } else if (isRangeType(type)) {
-                if (!isIntegerValue(value)) {
-                    accept('error', `'${attribute.name}' ranges over ${type.low}..${type.high}: expected an integer.`, { node: value });
-                } else if (value.value < type.low || value.value > type.high) {
-                    accept('error', `${value.value} is outside ${type.low}..${type.high}.`, { node: value });
-                }
-            } else if (isEnumType(type)) {
-                const allowed = type.values.map(v => v.name);
-                if (value.$type !== 'SymbolValue' || !allowed.includes(value.symbol)) {
-                    accept('error', `'${attribute.name}' takes one of { ${allowed.join(', ')} }.`, { node: value });
-                }
-            }
+            const problem = labelProblem(attribute, assignment.value);
+            if (problem) accept('error', problem, { node: assignment.value });
         }
 
         const diagram = AstUtils.getContainerOfType(state, (n): n is Diagram => n.$type === 'Diagram');
@@ -212,7 +197,7 @@ export class StateDiagramValidator {
 
     checkVariable(variable: Variable, accept: ValidationAcceptor): void {
         this.checkAttribute(variable as unknown as Attribute, accept);
-        const problem = valueProblem(variable.type, variable.initial);
+        const problem = isUnknownValue(variable.initial) ? 'a variable starts with a known value (`unknown` labels the attributes of a state).' : typeProblem(variable.type, variable.initial);
         if (problem) accept('error', `Initial value of '${variable.name}': ${problem}`, { node: variable, property: 'initial' });
     }
 
@@ -224,7 +209,10 @@ export class StateDiagramValidator {
                 if (op) accept('error', `${what} must be a condition on the current state, found '${op}'.`, { node });
             }
         };
-        if (transition.guard) pure(transition.guard, 'A guard');
+        if (transition.guard) {
+            pure(transition.guard, 'A guard');
+            for (const problem of unknownGuardReads(transition)) accept('warning', problem.message, { node: problem.node });
+        }
         const assigned = new Set<string>();
         for (const update of transition.updates) {
             pure(update.value, 'An update');
@@ -253,6 +241,19 @@ export class StateDiagramValidator {
         }
     }
 
+    /** FORBIDDEN p [UNLESS c], OBLIGATED p [BEFORE q], PERMITTED p: conditions over the present and the past. */
+    checkPolicy(policy: Policy, accept: ValidationAcceptor): void {
+        for (const problem of policyShapeProblems(policy)) accept('error', problem, { node: policy, property: 'kind' });
+        for (const expression of [policy.expression, policy.unless, policy.before]) {
+            if (!expression) continue;
+            this.checkNames(policy, expression, accept);
+            for (const node of expressionNodes(expression)) {
+                const problem = policyOperatorProblem(policy.kind, temporalOperator(node));
+                if (problem) accept('error', problem, { node });
+            }
+        }
+    }
+
     checkFairness(fairness: Fairness, accept: ValidationAcceptor): void {
         this.checkNames(fairness, fairness.expression, accept);
         for (const node of expressionNodes(fairness.expression)) {
@@ -263,7 +264,7 @@ export class StateDiagramValidator {
         }
     }
 
-    private checkNames(owner: Specification | Fairness | Transition, expression: Expression, accept: ValidationAcceptor): void {
+    private checkNames(owner: Specification | Fairness | Transition | Policy, expression: Expression, accept: ValidationAcceptor): void {
         const diagram = owner.$container;
         const known = new Set<string>();
         for (const declared of [...diagramAttributes(diagram), ...diagramVariables(diagram)]) {
@@ -291,7 +292,7 @@ function* expressionNodes(expression: Expression): Generator<AstNode> {
     yield* AstUtils.streamAllContents(expression);
 }
 
-function temporalOperator(node: AstNode): string | undefined {
+export function temporalOperator(node: AstNode): string | undefined {
     if (isUnaryExpression(node) && node.operator !== '!' && node.operator !== '-') return node.operator;
     if (isBinaryExpression(node) && ['U', 'V', 'S', 'T'].includes(node.operator)) {
         // `U` directly inside A[..] / E[..] is part of the CTL operator.
@@ -309,18 +310,4 @@ function reportDuplicates(nodes: Array<{ name: string } & AstNode>, what: string
         }
         seen.add(node.name);
     }
-}
-
-/** Type check of a literal value against a domain (undefined if it fits). */
-function valueProblem(type: Attribute['type'], value: AttributeValue): string | undefined {
-    if (type.$type === 'BooleanType') return isBooleanValue(value) ? undefined : 'expected TRUE or FALSE.';
-    if (isRangeType(type)) {
-        if (!isIntegerValue(value)) return `expected an integer in ${type.low}..${type.high}.`;
-        return value.value < type.low || value.value > type.high ? `${value.value} is outside ${type.low}..${type.high}.` : undefined;
-    }
-    if (isEnumType(type)) {
-        const allowed = type.values.map(v => v.name);
-        return value.$type === 'SymbolValue' && allowed.includes(value.symbol) ? undefined : `expected one of { ${allowed.join(', ')} }.`;
-    }
-    return undefined;
 }

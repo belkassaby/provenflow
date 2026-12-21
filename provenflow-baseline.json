@@ -56,13 +56,6 @@
     },
     {
       "rule": "change-coupling",
-      "subject": "packages/app/src/app/code-import/code-import.ts and packages/extract/src/llm.ts",
-      "file": "packages/app/src/app/code-import/code-import.ts",
-      "count": 1,
-      "message": "packages/app/src/app/code-import/code-import.ts (app) and packages/extract/src/llm.ts (extract) changed together in 6 commits over the last 12 months (55% of their changes), though they are in differe"
-    },
-    {
-      "rule": "change-coupling",
       "subject": "packages/app/src/app/code-import/code-import.ts and packages/extract/src/index.ts",
       "file": "packages/app/src/app/code-import/code-import.ts",
       "count": 1,
@@ -203,27 +196,6 @@
       "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/server/src/app.ts (server) changed together in 8 commits over the last 12 months (53% of their changes), though they are in differen"
     },
     {
-      "rule": "change-coupling",
-      "subject": "packages/app/src/app/help-dialog/walkthroughs.ts and packages/extract/src/llm.ts",
-      "file": "packages/app/src/app/help-dialog/walkthroughs.ts",
-      "count": 1,
-      "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/extract/src/llm.ts (extract) changed together in 6 commits over the last 12 months (52% of their changes), though they are in differ"
-    },
-    {
-      "rule": "change-coupling",
-      "subject": "packages/app/src/app/help-dialog/walkthroughs.ts and packages/extract/src/index.ts",
-      "file": "packages/app/src/app/help-dialog/walkthroughs.ts",
-      "count": 1,
-      "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/extract/src/index.ts (extract) changed together in 8 commits over the last 12 months (55% of their changes), though they are in diff"
-    },
-    {
-      "rule": "change-coupling",
-      "subject": "packages/app/src/app/help-dialog/walkthroughs.ts and packages/extract/src/fixes.ts",
-      "file": "packages/app/src/app/help-dialog/walkthroughs.ts",
-      "count": 1,
-      "message": "packages/app/src/app/help-dialog/walkthroughs.ts (app) and packages/extract/src/fixes.ts (extract) changed together in 6 commits over the last 12 months (50% of their changes), though they are in diff"
-    },
-    {
       "rule": "cognitive-complexity",
       "subject": "token",
       "file": "packages/app/src/app/text-editor/pflow-language.ts",
@@ -292,13 +264,6 @@
       "file": "packages/extract/src/analyzers/types.ts",
       "count": 1,
       "message": "option takes the boolean flags `value`, `defaultOn`: a call like option(…, true) does not say what true means, and the function does two things."
-    },
-    {
-      "rule": "change-coupling",
-      "subject": "packages/extract/src/fixes.ts and packages/server/src/app.ts",
-      "file": "packages/extract/src/fixes.ts",
-      "count": 1,
-      "message": "packages/extract/src/fixes.ts (extract) and packages/server/src/app.ts (server) changed together in 6 commits over the last 12 months (50% of their changes), though they are in different parts and nei"
     },
     {
       "rule": "cognitive-complexity",
@@ -490,7 +455,7 @@
       "subject": "machineOf",
       "file": "packages/extract/src/machines.ts",
       "count": 1,
-      "measure": 38,
+      "measure": 35,
       "message": "machineOf has a Cognitive Complexity of 42 (limit 15; cyclomatic 35, nesting 4): it is hard to read and to test."
     },
     {
@@ -1119,7 +1084,7 @@
       "subject": "verifyModels",
       "file": "packages/extract/src/verify.ts",
       "count": 1,
-      "measure": 38,
+      "measure": 18,
       "message": "verifyModels has a Cognitive Complexity of 38 (limit 15; cyclomatic 20, nesting 3): it is hard to read and to test."
     },
     {
@@ -1356,7 +1321,7 @@
       "subject": "compile",
       "file": "packages/language/src/python-generator.ts",
       "count": 1,
-      "measure": 34,
+      "measure": 27,
       "message": "compile has a Cognitive Complexity of 34 (limit 15; cyclomatic 38, nesting 2): it is hard to read and to test."
     },
     {
@@ -1398,14 +1363,6 @@
     },
     {
       "rule": "cognitive-complexity",
-      "subject": "evaluate",
-      "file": "packages/language/src/semantics.ts",
-      "count": 1,
-      "measure": 17,
-      "message": "evaluate has a Cognitive Complexity of 17 (limit 15; cyclomatic 11, nesting 2): it is hard to read and to test."
-    },
-    {
-      "rule": "cognitive-complexity",
       "subject": "serializeDiagram",
       "file": "packages/language/src/serializer.ts",
       "count": 1,
@@ -1434,14 +1391,6 @@
       "count": 1,
       "measure": 42,
       "message": "checkDiagram has a Cognitive Complexity of 42 (limit 15; cyclomatic 30, nesting 4): it is hard to read and to test."
-    },
-    {
-      "rule": "cognitive-complexity",
-      "subject": "checkState",
-      "file": "packages/language/src/state-diagram-validator.ts",
-      "count": 1,
-      "measure": 24,
-      "message": "checkState has a Cognitive Complexity of 24 (limit 15; cyclomatic 15, nesting 3): it is hard to read and to test."
     },
     {
       "rule": "long-function",

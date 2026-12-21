@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isApplied } from './fixes.js';
 import type { Finding } from './models.js';
+import { rankPatches } from './mutation-gate.js';
 import { githubApi, type GithubTarget } from './review.js';
 
 export interface CombinedFixes {
@@ -21,12 +22,12 @@ export interface CombinedFixes {
 
 type Change = Map<string, string> | string;
 
-/** The verified fixes of `findings`, each applied on top of the ones before it. */
+/** The verified fixes of `findings`, each applied on top of the ones before it (best mutation-tested first, after --verify-mutation). */
 export function combineVerifiedFixes(findings: Finding[], read: (file: string) => string | undefined): CombinedFixes {
     const files = new Map<string, string>();
     const current = (file: string) => (files.has(file) ? files.get(file) : read(file));
     const out: CombinedFixes = { files, applied: [], skipped: [] };
-    for (const f of findings.filter(x => x.suggestedPatch?.verified)) {
+    for (const f of rankPatches(findings.filter(x => x.suggestedPatch?.verified))) {
         const change = changeOf(f, current, files);
         if (typeof change === 'string') {
             out.skipped.push({ finding: f, reason: change });

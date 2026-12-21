@@ -8,12 +8,15 @@
  * - `stop` (Stop): before the agent says it is done, the errors and warnings of all uncommitted
  *   changes; it may stop only when there are none (or once it was already told: stop_hook_active).
  *
+ * Both end with the RepairFeedback of the findings (JSON): what must hold after the change, the
+ * counterexample, and the lines and invariants an edit may touch.
+ *
  * Analysers and replays are left out for speed; the state of the last run is kept in
  * .provenflow/state so that each hook re-analyses only what changed.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { formatFindings, runReview, type PreviousRun, type ReviewRun } from '@provenflow/extract';
+import { feedbackBlock, formatFindings, runReview, type PreviousRun, type ReviewRun } from '@provenflow/extract';
 
 interface HookEvent {
     cwd?: string;
@@ -60,14 +63,14 @@ export async function hookCommand(event: string): Promise<number> {
         const file = edited ? relative(root, resolve(root, edited)) : undefined;
         const mine = run.failing.filter(f => !file || f.loc?.file === file);
         if (mine.length === 0) return 0;
-        console.error(`ProvenFlow found ${mine.length} problem(s) in the code just written${file ? ` (${file})` : ''}; fix them before going on:\n\n${formatFindings({ ...run.result, findings: mine })}`);
+        console.error(`ProvenFlow found ${mine.length} problem(s) in the code just written${file ? ` (${file})` : ''}; fix them before going on:\n\n${formatFindings({ ...run.result, findings: mine })}\n\n${feedbackBlock(mine, run.result.models, run.result.verdicts)}`);
         return 2;
     }
     if (event === 'stop') {
         if (input.stop_hook_active) return 0; // already sent back once: do not loop
         const run = await review(root, 'lines');
         if (run.failing.length === 0) return 0;
-        console.error(`ProvenFlow: the uncommitted changes still have ${run.failing.length} error(s) or warning(s). Fix them (or explain why not) before finishing:\n\n${formatFindings({ ...run.result, findings: run.failing })}`);
+        console.error(`ProvenFlow: the uncommitted changes still have ${run.failing.length} error(s) or warning(s). Fix them (or explain why not) before finishing:\n\n${formatFindings({ ...run.result, findings: run.failing })}\n\n${feedbackBlock(run.failing, run.result.models, run.result.verdicts)}`);
         return 2;
     }
     console.error(`Unknown hook event '${event}': use post-edit or stop.`);
