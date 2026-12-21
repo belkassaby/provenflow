@@ -140,6 +140,26 @@ export class ResourceFacts {
      * the class, a matchMedia query. A field holding a DOM element the class creates itself is not:
      * the element, and its listeners, go when the class lets go of it.
      */
+    /**
+     * A field holding a resource passed to other code (`registry.track(this.timer)`,
+     * `cleanup(this.sub)`): that code may release it, which the class's model does not see.
+     */
+    handOff(node: ts.Node): void {
+        if (!ts.isCallExpression(node)) return;
+        const callee = node.expression;
+        if (ts.isPropertyAccessExpression(callee) && callee.expression.kind === ts.SyntaxKind.ThisKeyword) return; // own methods: the call graph
+        const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
+        if (RELEASE_NAMES.test(name)) return;
+        const owner = this.owner(node);
+        for (const arg of node.arguments) {
+            if (!ts.isPropertyAccessExpression(arg) || arg.expression.kind !== ts.SyntaxKind.ThisKeyword) continue;
+            const handle = `this.${arg.name.text}`;
+            const kind = this.kindOfHandle(node, handle);
+            if (!kind || owner?.kind !== 'class') continue;
+            this.ctx.facts.resources.push({ kind, op: 'hand-off', owner: owner.id, ownerKind: owner.kind, member: owner.member, loc: this.ctx.loc(node), handle, guaranteed: false, text: this.ctx.lineText(node) });
+        }
+    }
+
     private longLivedTarget(receiver: ts.Expression): boolean {
         return isLongLived(receiver.getText(this.ctx.sf)) && !ownedElement(receiver);
     }
@@ -185,6 +205,9 @@ export class ResourceFacts {
     }
 
 }
+
+/** Calls that release a handle passed to them: not a hand-off. */
+const RELEASE_NAMES = /^(clearInterval|clearTimeout|removeEventListener|off|removeListener|unsubscribe|rm|rmSync|rmdir|kill|destroy|close|disconnect)$/;
 
 function onDestroyCallback(node: ts.Node): boolean {
     let fn = enclosingFunction(node);

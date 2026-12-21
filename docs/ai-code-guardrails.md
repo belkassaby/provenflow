@@ -293,11 +293,21 @@ Commercial users need to know exactly what that fallback covers.
 14. **Stricter rules for agent-written lines (optional).** Use `Co-authored-by` trailers, Git AI
     notes (`refs/notes/ai`) or Agent Trace records (an RFC, v0.1.0) to require more on AI-written
     lines, e.g. a covering test or a killed mutant. Agent attribution is still young, so this
-    stays opt-in.
+    stays opt-in. Beyond severity levels, deontic policies say what agent-written lines must not
+    do or must come with (`agents.deontic`: no new dependency without a lockfile and an OSV check,
+    no state written as an unknown value, no import around a package's entry), each violation
+    with its counterexample.
+15. **Close the loop with the solver, not with the LLM's word.** A rejected change is worth more
+    than a new guess: the checks say which property it left false, the counterexample, the build
+    errors and where the next edit may go (RepairFeedback). The LLM, or the agent through MCP and
+    the hooks, repairs against that, a bounded number of times; nothing is marked verified unless a
+    deterministic re-run of the analysis, the model checks and the build passes. Verified patches
+    that reviews accepted become the examples of the next prompts, and mutation testing of a
+    patch's lines checks that the tests would notice it being wrong.
 
 ## 6. Roadmap
 
-Ordered by dependency and value. "Reuses" names what already existed; "Status" is the state on 2
+Ordered by dependency and value. "Reuses" names what already existed; "Status" is the state on 19
 December 2026.
 
 | # | Phase | Item | Reuses | Status |
@@ -334,6 +344,12 @@ December 2026.
 | 30 | Best practice | ProvenFlow's own security checks, part 1, with no external tool (until then security findings came only from Semgrep or CodeQL, when installed): hardcoded secrets (known token formats, random values assigned to secret names; masked in every output) and infrastructure as code (Dockerfiles, GitHub Actions workflows, Terraform) | the findings pipeline, the file listing | done (`security/`: `hardcoded-secret`, `iac-…`) |
 | 31 | Security | First-party taint analysis with no external tool: requests, route parameters, `input()` and argv to command, code and SQL injection, path traversal, XSS, open redirect, deserialisation and SSRF sinks; sanitisers and allow-list checks; the path from source to sink in the finding | the TypeScript and Python front ends | done (`typescript-taint.ts`, `python_taint.py`, `taint.ts`) for TypeScript/JavaScript and Python, within a file (function summaries); no flow across files |
 | 32 | Quality | Rule breadth: about 40 common, high-signal correctness and security-pattern rules for TypeScript/JavaScript and Python (floating promises with the type checker, NaN and self comparisons, unreachable code, duplicate keys and cases, fall-through, mutable defaults, bare except, unsafe YAML, pickle, shell=True, disabled TLS verification, ReDoS…), each owned by a catalogue entry, with mechanical fixes where they are safe | the front ends, the shared lexer, quick fixes | done (`quality/bugs*.ts`, `typescript-issues.ts`); still far below Sonar's or Qodana's thousands of rules, and none yet for the other tree-sitter languages |
+| 33 | Models | What the code does at run time is unknown, not assumed: `unknown` attribute values in `.pflow` (`is_known`/`is_unknown`), a third verdict for properties refuted only through unknown states, Kleene logic in the simulator; extracted models put computed writes, resources handed to code the analysis does not follow and dynamic imports in unknown states, and check reachability against a lower bound | the model builder, nuXmv specs | done (`language/src/epistemic.ts`, `machines.ts`, `lifecycles.ts`, `architecture.ts`, `verify.ts`) |
+| 34 | Models | Deontic policies in `.pflow`: `FORBIDDEN p [UNLESS c]`, `OBLIGATED p [BEFORE q]`, `PERMITTED p`, compiled to `INVARSPEC`, past-time `LTLSPEC` and `CTLSPEC`, monitored in the generated Python | the SMV and Python generators | done (`language/src/deontic.ts`, `policy-validation.ts`) |
+| 35 | Agents | A bidirectional repair loop: a rejected fix goes back to the LLM, or to the agent through MCP and the hooks, as RepairFeedback (the property left false, MUST_HOLD / MUST_NOT_REACH, the counterexample by file and line, the build's diagnostics, the edits allowed next and the invariants to keep); bounded by `--llm-repair-attempts` (default 3); a change is verified only by re-running the checks | `verifyProposals`, the MCP server, the hooks | done (`repair.ts`, `--llm-repair-attempts`, `/api/fix repairAttempts`, `propose_fix attempts`, `structuredContent`) |
+| 36 | Feedback | Calibration from the answers: noisy or set-aside rules of the running minor version to the summary in the config, an `ignore` entry where a finding was disputed and is still reported, and verified (and accepted) patches as few-shot exemplars by language and rule for the LLM's fixes | `pflow feedback`, review placement, run reports | done (`pflow calibrate-review`, `review-calibration.ts`, `.provenflow/exemplars.json`) |
+| 37 | Tests | Mutation-gated fixes: a verified patch stays verified only if the tests kill the mutants of its lines without lowering the score of the lines it replaces; the best-tested patches go first into the fix pull request | item 11 | done (`--verify-mutation`, `mutation-gate.ts`) |
+| 38 | Agents | Deontic policies for agent-written lines: FORBIDDEN unknown-state writes, new dependencies unless a lockfile changed and osv.dev was asked, facade bypasses and run-time imports, or OBLIGATED a test change before them; violations fail the check with a short counterexample in GitHub comments, Azure threads and SARIF code flows | item 18, the deontic forms of item 34 | done (`agents.deontic`, `agent-policy.ts`, `agent-policy-violated`) |
 
 The per-language standards behind items 6 and 14 are in [coding-standards.md](coding-standards.md).
 

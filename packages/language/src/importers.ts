@@ -289,7 +289,7 @@ function identifier(raw: string, used: Set<string>): string {
     return unique;
 }
 
-const KEYWORDS = new Set(['diagram', 'attributes', 'variables', 'state', 'initial', 'at', 'boolean', 'when', 'do', 'prob', 'mod', 'xor', 'xnor', 'TRUE', 'FALSE', 'LTLSPEC', 'CTLSPEC', 'INVARSPEC', 'FAIRNESS', 'JUSTICE', 'NAME']);
+const KEYWORDS = new Set(['diagram', 'attributes', 'variables', 'state', 'initial', 'at', 'boolean', 'when', 'do', 'prob', 'mod', 'xor', 'xnor', 'TRUE', 'FALSE', 'LTLSPEC', 'CTLSPEC', 'INVARSPEC', 'FAIRNESS', 'JUSTICE', 'NAME', 'unknown', 'is_known', 'is_unknown', 'FORBIDDEN', 'OBLIGATED', 'PERMITTED', 'UNLESS', 'BEFORE']);
 
 /** JSON, or a JS object literal (e.g. pasted from createMachine({...})). */
 function parseLooseJson(text: string): XStateNode & { id?: string } {

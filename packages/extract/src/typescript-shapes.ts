@@ -270,7 +270,7 @@ export class ShapeFacts {
             ts.forEachChild(n, visit);
         };
         visit(sf);
-        return { file: this.ctx.file, language: 'typescript', lines: sf.getLineAndCharacterOfPosition(sf.end).line + 1, imports, mutableGlobals, mutations, reassignments, immutableDeclarations, isTest: this.ctx.test };
+        return { file: this.ctx.file, language: 'typescript', lines: sf.getLineAndCharacterOfPosition(sf.end).line + 1, imports, ...dynamicImportsOf(sf, this.ctx), mutableGlobals, mutations, reassignments, immutableDeclarations, isTest: this.ctx.test };
     }
 
     declaredMachines(sf: ts.SourceFile): DeclaredMachineFact[] {
@@ -292,6 +292,26 @@ export class ShapeFacts {
 const MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin', 'set', 'delete', 'add', 'clear']);
 const HIGHER_ORDER = new Set(['map', 'filter', 'reduce', 'flatMap', 'some', 'every', 'find', 'findIndex', 'forEach', 'sort']);
 const EFFECTS = [/^console\./, /^(fs\.)?(readFile|writeFile|mkdir|mkdtemp|rm|readdir|stat|appendFile)(Sync)?$/, /^fetch$/, /^Date\.now$/, /^Math\.random$/, /^process\./, /^(window\.)?(localStorage|sessionStorage)\./, /^document\./, /^window\./, /^spawn(Sync)?$/, /^exec(Sync|File)?$/];
+
+/** The module's dynamic imports, when it has any. */
+function dynamicImportsOf(sf: ts.SourceFile, ctx: SourceContext): Pick<ModuleFact, 'dynamicImports'> {
+    const found = /\b(import|require)\s*\(/.test(sf.text) ? dynamicImports(sf, ctx) : [];
+    return found.length > 0 ? { dynamicImports: found } : {};
+}
+
+/** `import(expr)` and `require(expr)` of a name computed at run time: which module they load is not known. */
+function dynamicImports(sf: ts.SourceFile, ctx: SourceContext): ModuleFact['imports'] {
+    const found: ModuleFact['imports'] = [];
+    const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+            const arg = node.arguments[0];
+            if (arg && !ts.isStringLiteralLike(arg)) found.push({ specifier: arg.getText(sf), loc: ctx.loc(node), typeOnly: false });
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    return found;
+}
 
 function isAssignment(kind: ts.SyntaxKind): boolean {
     return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;

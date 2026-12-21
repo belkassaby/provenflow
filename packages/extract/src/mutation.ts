@@ -38,6 +38,8 @@ export interface MutationRun {
     /** Killed / tested, in percent. */
     score?: number;
     notes: string[];
+    /** The tests failed before any mutant: nothing could be measured. */
+    testsFail?: boolean;
 }
 
 interface Operator {
@@ -116,7 +118,7 @@ export async function runMutation(root: string, files: string[], changed: Change
     if (mutants.length === 0) return { tests: tests.map(t => t.command), mutants: [], findings: [], notes: ['No changed line could be mutated (only arid lines: logging, imports, comments, braces).'] };
     const clean = await runChecks(root, tests, [], timeoutSec);
     if (!clean.every(r => r.ok)) {
-        return { tests: tests.map(t => t.command), mutants: [], findings: [], notes: [`The tests fail without any mutant (${clean.filter(r => !r.ok).map(r => r.name).join(', ')}): fix them before mutation testing.`] };
+        return { tests: tests.map(t => t.command), mutants: [], findings: [], testsFail: true, notes: [`The tests fail without any mutant (${clean.filter(r => !r.ok).map(r => r.name).join(', ')}): fix them before mutation testing.`] };
     }
     const results: MutantResult[] = [];
     for (const [i, m] of mutants.entries()) {

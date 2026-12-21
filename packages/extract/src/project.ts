@@ -24,7 +24,8 @@ import { reporter, type OnProgress } from './progress.js';
 import { changedFiles, findingKey, fingerprints, isToolFinding, settingsKey, touches, type IncrementalInfo, type PreviousRun } from './incremental.js';
 import { findTool } from './tools/process.js';
 import { materialize } from './tools/workspace.js';
-import { cachedProvider, metered, resolveDynamicWrites, suggestFixes, suggestProperties, type LlmLog, type LlmProvider, type LlmUsage } from './llm.js';
+import { cachedProvider, metered, resolveDynamicWrites, suggestAndRepairFixes, suggestProperties, type LlmLog, type LlmProvider, type LlmUsage } from './llm.js';
+import { mutationGate } from './mutation-gate.js';
 import { buildStateMachines } from './machines.js';
 import type { CodeProof, ExtractedModel, Finding } from './models.js';
 import { analyseParadigm, type ParadigmProfile } from './paradigm.js';
@@ -54,6 +55,10 @@ export interface ExtractOptions {
     llm?: LlmProvider;
     /** Ask the LLM for fixes of the first N warnings/errors (0: none). */
     llmFixes?: number;
+    /** Patches the LLM may try per finding, the first included, each rejected one repaired against its RepairFeedback (default 3). */
+    llmRepairAttempts?: number;
+    /** Mutation-test the verified patches (the first five): a patch whose lines no test checks is not verified (mutation-gate.ts). */
+    verifyMutation?: boolean;
     /** Propose deterministic quick fixes (verified by re-running the checks) for up to N findings (0: none). */
     quickFixes?: number;
     /** Where LLM answers are cached (default: <root>/.provenflow/cache). */
@@ -197,7 +202,7 @@ function resultOf(run: Run, o: Outcome): ExtractionResult {
         architecture: { edges: o.architecture.edges },
         llm: o.llm,
         quickFixes: (options.quickFixes ?? 0) > 0 ? o.fixes.log : undefined,
-        notes: [...o.facts.notes, ...o.verification.errors, ...uncheckedNote(o.verification.verdicts), ...o.tools.notes, ...o.quality.notes, ...selectionNotes(run.config)],
+        notes: [...o.facts.notes, ...o.verification.errors, ...uncheckedNote(o.verification.verdicts), ...uncertainNote(o.verification.verdicts), ...o.tools.notes, ...o.quality.notes, ...selectionNotes(run.config)],
         checkedWith: options.checker && o.verification.errors.length < o.models.length ? 'nuxmv' : 'explicit',
         tools: o.tools.ran,
         proofs: o.tools.proofs,
@@ -268,7 +273,7 @@ function startRun(folder: string, options: ExtractOptions): Run {
     const files = [...listed, ...restored].sort();
     const readFile = (file: string) => options.overrides?.get(file) ?? readSafe(join(root, file));
     const prints = options.rerunOf ? {} : fingerprints(files, readFile);
-    const settings = settingsKey(config, { quickFixes: options.quickFixes ?? 0, llm: options.llm?.name, llmFixes: options.llmFixes ?? 0, analyzers: options.analyzers !== false, confirm: options.confirm !== false, buildChecks: options.buildChecks !== false, nuxmv: !!options.checker });
+    const settings = settingsKey(config, { quickFixes: options.quickFixes ?? 0, llm: options.llm?.name, llmFixes: options.llmFixes ?? 0, llmRepairAttempts: options.llmRepairAttempts, verifyMutation: !!options.verifyMutation, analyzers: options.analyzers !== false, confirm: options.confirm !== false, buildChecks: options.buildChecks !== false, nuxmv: !!options.checker });
     const previous = !options.rerunOf && options.previous?.settings === settings ? options.previous : undefined;
     return {
         root,
@@ -413,11 +418,18 @@ async function fixesPhase(run: Run, initial: Finding[], inputs: FixInputs): Prom
     if (inputs.llm && (options.llmFixes ?? 0) > 0) {
         const llm = inputs.llm;
         await progress('llm', `Asking ${llm.name} for patches (up to ${options.llmFixes})…`);
-        const fixed = await suggestFixes(findings, root, llm, rerun, options.llmFixes, baseline, buildCheck, (p, i, n) => progress('llm', `Verifying ${llm.name}'s patch ${i + 1}/${n}: ${p.finding.rule} on ${p.finding.subject}…`, i, n));
+        const fixed = await suggestAndRepairFixes(findings, root, llm, rerun, { limit: options.llmFixes, attempts: options.llmRepairAttempts, baseline, buildCheck, onProposal: (p, i, n) => progress('llm', `Verifying ${llm.name}'s patch ${i + 1}/${n}: ${p.finding.rule} on ${p.finding.subject}…`, i, n) });
         inputs.record(fixed.log);
         findings = fixed.findings;
     }
-    return { findings, log, checks: [...detected.build, ...detected.test].map(c => `${c.name}: ${c.command}`) };
+    return { findings: await mutationPhase(run, findings), log, checks: [...detected.build, ...detected.test].map(c => `${c.name}: ${c.command}`) };
+}
+
+/** With --verify-mutation, the verified patches mutation-tested (a rerun of a patch is not). */
+async function mutationPhase(run: Run, findings: Finding[]): Promise<Finding[]> {
+    if (!run.options.verifyMutation || run.options.rerunOf) return findings;
+    await run.progress('fixes', 'Mutation-testing the verified patches: do the tests notice a wrong line?');
+    return mutationGate(run.root, findings, run.config, { files: run.files });
 }
 
 /** The quick fixes and analyser autofixes to verify, for the findings without a proposal (new ones only, on an incremental run). */
@@ -546,6 +558,14 @@ async function confirmInC(findings: Finding[], models: ExtractedModel[], facts: 
 function uncheckedNote(verdicts: SpecVerdict[]): string[] {
     const unchecked = verdicts.filter(v => v.by === 'none');
     return unchecked.length > 0 ? [`${unchecked.length} declared or suggested propert${unchecked.length === 1 ? 'y was' : 'ies were'} not checked without nuXmv (${unchecked.slice(0, 3).map(v => `${v.model}: ${v.spec}`).join(', ')}${unchecked.length > 3 ? ', ...' : ''}). Set NUXMV_PATH.`] : [];
+}
+
+/** Properties neither proved nor refuted because they rest on what the analysis does not know. */
+function uncertainNote(verdicts: SpecVerdict[]): string[] {
+    const uncertain = verdicts.filter(v => v.unknownBecause);
+    if (uncertain.length === 0) return [];
+    const list = uncertain.slice(0, 3).map(v => `${v.model}: ${v.spec}, ${v.unknownBecause}`).join('; ');
+    return [`${uncertain.length} propert${uncertain.length === 1 ? 'y is' : 'ies are'} unknown, neither proved nor reported, because they rest on what the code does at run time (${list}${uncertain.length > 3 ? '; ...' : ''}).`];
 }
 
 const ORDER = { error: 0, warning: 1, info: 2 } as const;

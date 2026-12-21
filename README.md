@@ -118,7 +118,13 @@ developments" and removes the limitations listed in its evaluation chapter.
   connected state in the centre and the flow around it, compact enough for one screen),
   *Force*, *Circle* and *Grid*.
 - **Atoms and attributes.** Boolean, enumerated and integer-range attributes, edited in a
-  state × attribute table. A value left unset lets nuXmv choose any value in that state.
+  state × attribute table. A value left unset lets nuXmv choose any value in that state; a value
+  written `unknown` says the state does not know it (what the code computes at run time).
+  `is_known(a)` and `is_unknown(a)` test that, and a property refuted only by a counterexample
+  through a state where an attribute is unknown is reported **unknown**, not false.
+- **Deontic policies.** `FORBIDDEN p [UNLESS c]`, `OBLIGATED p [BEFORE q]` and `PERMITTED p`
+  compile to `INVARSPEC`, past-time `LTLSPEC` and `CTLSPEC EF`, are checked by nuXmv with the
+  properties, and become run-time monitors in the generated Python (except `PERMITTED`).
 - **Properties.** `LTLSPEC`, `CTLSPEC` and `INVARSPEC` (optionally named), plus `FAIRNESS` and
   `JUSTICE` constraints. Langium checks their syntax, rejects unknown names, and rejects CTL
   operators in LTL properties and the reverse.
@@ -748,8 +754,8 @@ ProvenFlow editor in VS Code tabs ([docs/vscode.md](docs/vscode.md)):
 
 ```sh
 npm run build:vscode                     # build it
-cd packages/vscode && npx @vscode/vsce package --no-dependencies   # provenflow-vscode-0.2.1.vsix
-code --install-extension provenflow-vscode-0.2.1.vsix   # or Extensions view → ⋯ → Install from VSIX…
+cd packages/vscode && npx @vscode/vsce package --no-dependencies   # provenflow-vscode-0.3.0.vsix
+code --install-extension provenflow-vscode-0.3.0.vsix   # or Extensions view → ⋯ → Install from VSIX…
 ```
 
 Once published, it installs from the Visual Studio Marketplace or Open VSX: search for ProvenFlow
@@ -761,7 +767,7 @@ The JetBrains plugin does the same in IntelliJ IDEA, WebStorm, PyCharm and the o
 Platform IDEs, 2026.2 or later ([docs/jetbrains.md](docs/jetbrains.md)):
 
 ```sh
-cd packages/jetbrains && ./gradlew buildPlugin   # build/distributions/provenflow-jetbrains-0.2.1.zip
+cd packages/jetbrains && ./gradlew buildPlugin   # build/distributions/provenflow-jetbrains-0.3.0.zip
 # Settings | Plugins | ⚙ → Install Plugin from Disk…
 ```
 
@@ -832,9 +838,42 @@ INVARSPEC level <= 3;
 
   A transition is enabled when its guard holds and its updates stay in range; when nothing is
   enabled the state stutters. Diagrams with data are encoded with a `TRANS` relation.
+- **What is not known.** A state can leave an attribute `unknown`: its value comes from what the
+  code does at run time (a computed write, a resource handed to code the analysis does not follow).
+  nuXmv leaves it free there, and `is_known(a)` / `is_unknown(a)` test it (the `DEFINE known__a`).
+  A property refuted only by a counterexample through such a state is **unknown**, neither proved
+  nor reported; the simulator evaluates guards in Kleene's three-valued logic, and the generated
+  Python resolves an unknown value from the values it observes. A guard that reads an attribute its
+  source state leaves unknown, without testing it, is a warning. A variable cannot start unknown.
+
+  ```
+  attributes { status : { idle, running, done }; }
+  state restored { status = unknown }
+  restored -> running when is_known(status) & status = idle;
+  ```
+- **Deontic policies** say what the machine must not do, must have done, or may still do, and
+  compile to properties nuXmv checks with the others (an optional `NAME n :=` names them):
+
+  | policy | compiles to |
+  | --- | --- |
+  | `FORBIDDEN p;` | `INVARSPEC !(p)` |
+  | `FORBIDDEN p UNLESS c;` | `INVARSPEC (p) -> (c)`, or `LTLSPEC G (...)` when `p` or `c` uses past-time operators |
+  | `OBLIGATED p;` | `INVARSPEC p` (`LTLSPEC G p` with past time) |
+  | `OBLIGATED p BEFORE q;` | `LTLSPEC G ((q) -> Y (O (p)))`: `p` happened at an earlier step than any `q` |
+  | `PERMITTED p;` | `CTLSPEC EF (p)`: some run can still reach `p` |
+
+  Policies take no future operators (`G F X U`…); `UNLESS` goes with `FORBIDDEN` and `BEFORE`
+  with `OBLIGATED`, and `PERMITTED` takes no past time. The generated Python monitors the
+  `FORBIDDEN` and `OBLIGATED` policies at run time.
+
+  ```
+  FORBIDDEN NAME no_deploy_unreviewed := state = deployed UNLESS O state = code_review;
+  OBLIGATED tests_passed BEFORE state = deployed;
+  PERMITTED state = rolled_back;
+  ```
 - `--`, `//` and `/* */` comments are accepted.
-- Keywords and temporal operators (`state`, `at`, `G`, `F`, `X`, `U`, `V`, `O`, `H`, `A`, `E`, …) are
-  reserved and cannot be used as names.
+- Keywords and temporal operators (`state`, `at`, `unknown`, `is_known`, `FORBIDDEN`, `G`, `F`, `X`,
+  `U`, `V`, `O`, `H`, `A`, `E`, …) are reserved and cannot be used as names.
 
 The generator writes the "sequential style" model of the dissertation (§2.2.2): a `state`
 variable, one `init`, a `next(state)` case per state, and one invariant assignment per attribute:
@@ -888,12 +927,13 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 | `pflow prob <d.pflow> --reach EXPR [--within K] [--steps EXPR] [--visits EXPR --until EXPR]` | probabilistic analysis |
 | `pflow prism <d.pflow> [-o m.pm]` | PRISM / Storm model and properties |
 | `pflow nurv <d.pflow> [-o dir]` | NuRV full-LTL monitors (`NURV_PATH`) |
-| `pflow extract <dir> [-o out] [--config f] [--fail-on error\|warning\|none] [--fix] [--checks ids \| --skip ids] [--llm p:model] [--llm-fixes N] [--osv] [--no-analyzers] [--no-confirm] [--history file \| --no-history] [--progress-json]` | verified models of a code base, findings of the installed analysers, proofs about the code, findings with fixes and verified code changes, regression tests from the counterexamples (exit 5 on findings); `--osv` adds the known vulnerabilities and malware reports of the locked dependencies; each run is added to the code base's history; `--progress-json` writes each step as a `pflow-progress {json}` line on stderr, for IDEs |
-| `pflow review <dir> [--base ref] [--files] [--new-only] [--mutate N] [--coverage report] [--fix] [--fix-pr] [--github] [--check-run] [--azure] [--llm provider:model --summary] [--fail-on …]` | the findings on the lines changed since `ref` (only those the change adds with `--new-only`); `--github` posts them as a pull-request review with verified suggestions; `--azure` posts comment threads and a status to an Azure DevOps pull request ([Azure DevOps](docs/code-model-checking.md#azure-devops-pull-requests)); `--fix-pr` opens one pull request with every verified fix; `--summary` adds the LLM's summary of the change and an intent check against the description, labelled as the LLM's, never a finding and never gating |
+| `pflow extract <dir> [-o out] [--config f] [--fail-on error\|warning\|none] [--fix] [--checks ids \| --skip ids] [--llm p:model] [--llm-fixes N] [--llm-repair-attempts N] [--verify-mutation] [--osv] [--no-analyzers] [--no-confirm] [--history file \| --no-history] [--progress-json]` | verified models of a code base, findings of the installed analysers, proofs about the code, findings with fixes and verified code changes (a rejected LLM change is repaired against the checks' RepairFeedback, up to `--llm-repair-attempts`, default 3; `--verify-mutation` keeps a change verified only if the tests kill the mutants of its lines), regression tests from the counterexamples (exit 5 on findings); `--osv` adds the known vulnerabilities and malware reports of the locked dependencies; each run is added to the code base's history; `--progress-json` writes each step as a `pflow-progress {json}` line on stderr, for IDEs |
+| `pflow review <dir> [--base ref] [--files] [--new-only] [--mutate N] [--coverage report] [--fix] [--fix-pr] [--verify-mutation] [--github] [--check-run] [--azure] [--llm provider:model --summary] [--fail-on …]` | the findings on the lines changed since `ref` (only those the change adds with `--new-only`), and the violations of the deontic policies for agent-written lines (`agents.deontic`); `--github` posts them as a pull-request review with verified suggestions; `--azure` posts comment threads and a status to an Azure DevOps pull request ([Azure DevOps](docs/code-model-checking.md#azure-devops-pull-requests)); `--fix-pr` opens one pull request with every verified fix; `--summary` adds the LLM's summary of the change and an intent check against the description, labelled as the LLM's, never a finding and never gating |
 | `pflow fix-pr <dir> [--base ref] [--branch name] [--dry-run] [--llm p:model]` | every verified fix as one commit on a branch (the working tree is not touched), pushed, with a pull request opened or updated |
 | `pflow trends [<dir>...] [--projects] [--backfill N] [--last N] [--json] [-o file] [--html file [--report-url url]]` | how errors, warnings, duplication, complexity, false properties, coverage, single-author hotspots and coupled files across packages moved over the runs; `--projects` adds the owner's other projects, `--backfill` measures N older commits, `--html` writes a self-contained dashboard page (offline, light and dark; `examples/ci/pages-dashboard.yml` publishes it to GitHub Pages) |
 | `pflow bench <dir>... [--labels feedback.json]... [--fail-on-labels] [-o file] [--json]` | how often the counterexamples are real: every one is replayed on the code, and the share confirmed is counted per rule; `--labels` adds, per rule, the findings people answered as false positives that are still reported |
 | `pflow feedback <owner/repo> [-o provenflow-feedback.json] [--max N]` | the verdicts given in replies to review comments (false positive, fixed, declined), kept in a file that reviews read: answered false positives are not commented on again, and rules answered mostly so, for the current minor version, go to the summary |
+| `pflow calibrate-review <dir> [--feedback file] [--report dir\|report.json]... [--write]` | what the answers say: rules to send to the summary, `ignore` entries for disputed findings still reported (`--write` adds both to the config), and verified patches as few-shot exemplars for the LLM's fixes (`.provenflow/exemplars.json`) |
 | `pflow baseline <dir> [--update]` | accept today's findings (`provenflow-baseline.json`): only new ones fail; `--update` only removes |
 | `pflow compare <dir> (--base ref \| --before dir) [-o report.md]` | code quality of two versions side by side: duplication, complexity, findings fixed and introduced |
 | `pflow mutate <dir> [--base ref] [--max N]` | mutation testing of the changed lines with the project's tests |
@@ -901,8 +941,8 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 | `pflow catalogue [<dir>] [--json] [-o file] [--checks ids \| --skip ids]` | the patterns, principles and anti-patterns the checks verify, explained with examples, and which are selected (`checks` in provenflow.config.json) |
 | `pflow c4 [<dir>] [--scan dirs] [--owner names] [-o file] [--format dsl\|json\|plantuml\|mermaid\|markdown] [--view key] [--merge] [--check]` | the projects around the code base with the same owner as a C4 model (Structurizr DSL), how they depend on each other, and where code belongs; `--check` compares the code base's own `workspace.dsl` with its code (exit 5 on findings) |
 | `pflow serve [--port N] [--host addr --server-config file] [--insecure-no-auth]` | the editor (diagrams, code base report, C4) and its API on 127.0.0.1, a free port by default; the VS Code extension's editor tabs run it. `--host 0.0.0.0` with OpenID Connect sign-in configured (`--server-config`, `PROVENFLOW_OIDC_*`) makes it a team server with roles (viewer, editor, admin): [docs/desktop.md](docs/desktop.md#hosting-the-editor-for-a-team). Another address without sign-in is refused unless `--insecure-no-auth` |
-| `pflow mcp` | MCP server for coding agents: `project_conventions`, `find_existing_code`, `review_changes`, `propose_fix` |
-| `pflow hook <post-edit\|stop>` | Claude Code hooks: the findings of the uncommitted changes go back to the agent |
+| `pflow mcp` | MCP server for coding agents: `project_conventions`, `find_existing_code`, `review_changes`, `propose_fix`; the last two answer with RepairFeedback (what must hold, the counterexample, the edits allowed next) as `structuredContent` |
+| `pflow hook <post-edit\|stop>` | Claude Code hooks: the findings of the uncommitted changes, with their RepairFeedback, go back to the agent |
 
 ## REST API
 
@@ -917,7 +957,7 @@ NUXMV_PATH=/path/to/nuXmv npx pflow check examples/mutex.pflow --engine bdd
 | POST   | `/api/nurv` | `{ diagram }`: NuRV monitor sources and build commands (needs `NURV_PATH`) |
 | POST   | `/api/apply` | `{ root, file, before, after }`: writes a reviewed change into a folder this server analysed by path (409 if the file changed since) |
 | POST   | `/api/apply-edits` | `{ root, changes: [{ id, edits }] }`: applies several changes in order, each on top of the previous ones; one that no longer matches is reported as a conflict |
-| POST   | `/api/fix` | `{ path \| files, name, finding, llm }`: the LLM implements the finding's suggested fix (`how: 'analysis'` instead of `llm`: the analysis's own fix, or a draft); the change comes back verified or not, with the files before/after and the diff |
+| POST   | `/api/fix` | `{ path \| files, name, finding, llm, repairAttempts? }`: the LLM implements the finding's suggested fix, and a change the checks reject is repaired against their RepairFeedback up to `repairAttempts` times (1 to 10, default 3); `how: 'analysis'` instead of `llm`: the analysis's own fix, or a draft. The change comes back verified or not (only a re-run of the checks verifies it), with the files before/after, the diff and the feedback of each rejected attempt (`suggestedPatch.repair`) |
 | POST   | `/api/verify-change` | `{ path \| files, name, finding, changed: [{ file, after }] }`: verifies a reviewed version of the files like a proposed change (nothing is written) |
 | GET / PUT | `/api/llm-settings` | LLM keys (masked when read), models and addresses; PUT only on a server bound to localhost. `POST /api/llm-settings/test { provider }` checks one |
 | GET    | `/api/catalogue` | the patterns and practices catalogue: `{ entries }`, each explained (problem, solution, when to use it and not, example) with the rules that check it |

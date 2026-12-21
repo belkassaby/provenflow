@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { analyse, checkConformance, exportPrism, exportToFramework, FRAMEWORKS, generateNotebook, generatePython, generatePythonTests, generateSmv, importGraph, matchResults, parseDiagram, parseTrace, serializeDiagram, type DiagramModel, type Framework, type ProbabilisticQuery } from '@provenflow/language';
+import { analyse, checkConformance, exportPrism, exportToFramework, FRAMEWORKS, generateNotebook, generatePython, generatePythonTests, generateSmv, importGraph, matchResults, modelSpecs, parseDiagram, parseTrace, serializeDiagram, type DiagramModel, type Framework, type ProbabilisticQuery } from '@provenflow/language';
 import { nurvExecutable, runNurv } from '../nurv-runner.js';
 import { configFromEnv, ENGINES, runNuxmv, type Engine } from '../nuxmv-runner.js';
 import type { Values } from './shared.js';
@@ -28,10 +28,11 @@ async function output(values: Values, text: string, fallback?: string): Promise<
 async function counterexamples(d: Diagram): Promise<{ verdicts: Array<string | undefined>; traces: Array<{ property: string; states: string[]; loopStart?: number }> }> {
     const result = await runNuxmv(d.smv, { engine: 'bdd' }, configFromEnv());
     result.errors.forEach(e => console.error(e));
-    const matched = matchResults(d.model.specs, result.results);
+    const specs = modelSpecs(d.model);
+    const matched = matchResults(specs, result.results);
     return {
         verdicts: matched.map(r => r?.verdict),
-        traces: matched.flatMap((r, i) => (r?.trace ? [{ property: d.model.specs[i].name ?? d.model.specs[i].expression, states: r.trace.steps.map(s => s.values['state'] ?? ''), loopStart: r.trace.loopStart }] : []))
+        traces: matched.flatMap((r, i) => (r?.trace ? [{ property: specs[i].name ?? specs[i].expression, states: r.trace.steps.map(s => s.values['state'] ?? ''), loopStart: r.trace.loopStart }] : []))
     };
 }
 
@@ -124,9 +125,9 @@ async function checkCommand(d: Diagram): Promise<number> {
     if (!ENGINES.includes(engine)) throw new Error(`Unknown engine '${engine}'.`);
     const result = await runNuxmv(d.smv, { engine, bound: Number(d.values.bound) }, configFromEnv());
     result.errors.forEach(e => console.error(e));
-    const matched = matchResults(d.model.specs, result.results);
+    const matched = matchResults(modelSpecs(d.model), result.results);
     let failed = false;
-    d.model.specs.forEach((spec, i) => {
+    modelSpecs(d.model).forEach((spec, i) => {
         const r = matched[i];
         const verdict = r?.verdict ?? 'not checked';
         if (verdict === 'false') failed = true;

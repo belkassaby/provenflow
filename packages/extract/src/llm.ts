@@ -22,7 +22,9 @@ import { join } from 'node:path';
 import { parseDiagram, serializeDiagram } from '@provenflow/language';
 import { formatLocation, type Facts, type StateWriteFact } from './ir.js';
 import type { ExtractedModel, Finding } from './models.js';
-import { verifyProposals, type Baseline, type BuildCheck, type Edit, type Proposal, type Rerun } from './fixes.js';
+import { verifyProposals, type Baseline, type BuildCheck, type Edit, type Proposal, type Rerun, type RerunResult } from './fixes.js';
+import { exemplarPrompt, exemplarsFor, readExemplars, type Exemplar } from './review-calibration.js';
+import { DEFAULT_REPAIR_ATTEMPTS, patchFeedback, recordingRerun, repairLoop, repairPrompt, type RepairFeedback } from './repair.js';
 
 export type { Edit, Rerun } from './fixes.js';
 
@@ -165,7 +167,7 @@ export async function suggestProperties(models: ExtractedModel[], root: string, 
  * (otherwise the code around the finding), the counterexample and the related places. The answer
  * is exact search/replace edits, which the caller turns into a diff and verifies.
  */
-export async function proposeFixFor(f: Finding, root: string, provider: LlmProvider, onEvent?: (e: LlmEvent) => void): Promise<Proposal | undefined> {
+export async function proposeFixFor(f: Finding, root: string, provider: LlmProvider, onEvent?: (e: LlmEvent) => void, context: FixPromptContext = {}): Promise<Proposal | undefined> {
     if (!f.loc) return undefined;
     const whole = readFileText(root, f.loc.file);
     const numbered = (text: string) => text.split('\n').map((l, i) => `${String(i + 1).padStart(5)}| ${l}`).join('\n');
@@ -177,6 +179,8 @@ export async function proposeFixFor(f: Finding, root: string, provider: LlmProvi
         ...(f.counterexample && f.counterexample.length > 1 ? [`How it goes wrong (counterexample, as calls in the code):\n${f.counterexample.map((c, i) => `${i}. ${c.event ? `${c.event} -> ` : ''}${c.state}${c.loc ? ` (${c.loc.file}:${c.loc.line})` : ''}`).join('\n')}`] : []),
         whole !== undefined && whole.split('\n').length <= 600 ? `--- ${f.loc.file} (whole file, with line numbers for reference)\n${numbered(whole)}` : `--- ${f.loc.file} around line ${f.loc.line}\n${excerpt(root, f.loc.file, f.loc.line, 60)}`,
         ...others.map(file => `--- ${file} (related)\n${excerpt(root, file, (f.related ?? []).find(r => r.file === file)!.line, 25)}`),
+        ...exemplarPrompt(exemplarsFor(context.exemplars ?? readExemplars(root), f)),
+        ...repairPrompt(context.history ?? []),
         'Implement the suggested fix with the smallest change that makes the finding go away without introducing another problem, and that still compiles. Keep the style of the code.',
         'Answer with exact search/replace edits: each search is copied verbatim from the file (without the line numbers), is long enough to occur exactly once, and replace is its new text.',
         'Answer: {"edits": [{"file": "...", "search": "...", "replace": "..."}], "explanation": "one or two sentences"}'
@@ -184,6 +188,12 @@ export async function proposeFixFor(f: Finding, root: string, provider: LlmProvi
     const answer = jsonIn(await provider.complete(SYSTEM, user, onEvent)) as { edits?: Edit[]; explanation?: string } | undefined;
     const edits = (answer?.edits ?? []).filter(e => typeof e?.file === 'string' && typeof e.search === 'string' && typeof e.replace === 'string');
     return edits.length > 0 ? { finding: f, edits, explanation: answer?.explanation ?? '', by: provider.name } : undefined;
+}
+
+/** What else the fix prompt carries: the feedback of rejected attempts, and earlier verified fixes of the rule (default: those of `pflow calibrate-review`). */
+export interface FixPromptContext {
+    history?: RepairFeedback[];
+    exemplars?: Exemplar[];
 }
 
 function readFileText(root: string, file: string): string | undefined {
@@ -197,12 +207,14 @@ function readFileText(root: string, file: string): string | undefined {
 /** Proposals from the LLM for the first `limit` warnings/errors without a patch yet (verified by the caller). */
 export async function proposeFixes(findings: Finding[], root: string, provider: LlmProvider, limit = 5): Promise<Proposal[]> {
     const proposals: Proposal[] = [];
+    const exemplars = readExemplars(root);
     for (const f of findings.filter(x => x.loc && x.severity !== 'info' && !x.suggestedPatch).slice(0, limit)) {
         const locs = [f.loc!, ...(f.related ?? [])].filter((l, i, all) => all.findIndex(x => x.file === l.file && Math.abs(x.line - l.line) < 20) === i).slice(0, 3);
         const user = [
             `Finding (${f.rule}): ${f.message}`,
             `Suggested direction: ${f.fix}`,
             ...locs.map(l => `--- ${l.file} around line ${l.line}\n${excerpt(root, l.file, l.line, 30)}`),
+            ...exemplarPrompt(exemplarsFor(exemplars, f)),
             'Propose the smallest change that fixes it, as exact search/replace edits (search must be copied verbatim from the file, without line numbers, and occur once).',
             'Answer: {"edits": [{"file": "...", "search": "...", "replace": "..."}], "explanation": "..."}'
         ].join('\n\n');
@@ -224,8 +236,66 @@ export async function suggestFixes(
     buildCheck?: BuildCheck,
     onProposal?: (proposal: Proposal, index: number, total: number) => Promise<void>
 ): Promise<{ findings: Finding[]; log: LlmLog }> {
-    const verified = await verifyProposals(findings, await proposeFixes(findings, root, provider, limit), root, rerun, undefined, baseline, buildCheck, onProposal);
-    return { findings: verified.findings, log: { accepted: verified.accepted, rejected: verified.rejected } };
+    return suggestAndRepairFixes(findings, root, provider, rerun, { limit, attempts: 1, baseline, buildCheck, onProposal });
+}
+
+export interface RepairOptions {
+    limit?: number;
+    /** Patches tried per finding, the first included (default 3). */
+    attempts?: number;
+    baseline?: Baseline;
+    buildCheck?: BuildCheck;
+    onProposal?: (proposal: Proposal, index: number, total: number) => Promise<void>;
+}
+
+/**
+ * LLM patches for the first `limit` warnings/errors, each verified by re-running the checks; a
+ * rejected one is repaired against its RepairFeedback (counterexample, new findings, failing build)
+ * until one is verified or `attempts` patches were tried.
+ */
+export async function suggestAndRepairFixes(findings: Finding[], root: string, provider: LlmProvider, rerun: Rerun, options: RepairOptions = {}): Promise<{ findings: Finding[]; log: LlmLog }> {
+    const reruns = new Map<Finding, RerunResult>();
+    let current: Finding | undefined;
+    const recorded: Rerun = async overrides => {
+        const result = await rerun(overrides);
+        if (current) reruns.set(current, result);
+        return result;
+    };
+    const onProposal = async (p: Proposal, i: number, n: number) => {
+        current = p.finding;
+        await options.onProposal?.(p, i, n);
+    };
+    const first = await verifyProposals(findings, await proposeFixes(findings, root, provider, options.limit ?? 5), root, recorded, undefined, options.baseline, options.buildCheck, onProposal);
+    const log: LlmLog = { accepted: first.accepted, rejected: first.rejected };
+    const attempts = options.attempts ?? DEFAULT_REPAIR_ATTEMPTS;
+    const repaired = new Map<Finding, Finding>();
+    for (const [i, f] of first.findings.entries()) {
+        const original = findings[i];
+        const feedback = f.suggestedPatch?.by === provider.name ? patchFeedback(1, original, f, reruns.get(original), findings) : undefined;
+        if (!feedback) continue;
+        if (attempts <= 1) repaired.set(f, { ...f, suggestedPatch: { ...f.suggestedPatch!, repair: { attempts: 1, feedback: [feedback] } } });
+        else repaired.set(f, await repairFinding(original, [feedback], { root, provider, rerun, before: findings, attempts: attempts - 1, options, log }));
+    }
+    return { findings: first.findings.map(f => repaired.get(f) ?? f), log };
+}
+
+/** Further attempts at one finding, starting from the feedback on the first patch. */
+async function repairFinding(
+    original: Finding,
+    earlier: RepairFeedback[],
+    run: { root: string; provider: LlmProvider; rerun: Rerun; before: Finding[]; attempts: number; options: RepairOptions; log: LlmLog }
+): Promise<Finding> {
+    const recorder = recordingRerun(run.rerun);
+    const propose = async (history: RepairFeedback[]) => proposeFixFor({ ...original, suggestedPatch: undefined }, run.root, run.provider, undefined, { history: [...earlier, ...history.map(h => ({ ...h, attempt: h.attempt + earlier.length }))] });
+    const check = async (p: Proposal) => {
+        const verified = await verifyProposals(run.before, [{ ...p, finding: original }], run.root, recorder.rerun, undefined, run.options.baseline, run.options.buildCheck);
+        return { finding: verified.findings[run.before.indexOf(original)] ?? original, rerun: recorder.take() };
+    };
+    const result = await repairLoop(original, run.attempts, propose, check, run.before);
+    const ok = result.finding.suggestedPatch?.verified === true;
+    (ok ? run.log.accepted : run.log.rejected).push(`${run.provider.name}: ${original.rule} ${original.subject}: ${ok ? 'verified' : 'not verified'} after ${result.attempts + earlier.length} attempt(s)`);
+    const history = [...earlier, ...result.history.map(h => ({ ...h, attempt: h.attempt + earlier.length }))];
+    return result.finding.suggestedPatch ? { ...result.finding, suggestedPatch: { ...result.finding.suggestedPatch, repair: { attempts: result.attempts + earlier.length, feedback: history } } } : result.finding;
 }
 
 /** Unified diff of two texts (uses diff(1) when available). */

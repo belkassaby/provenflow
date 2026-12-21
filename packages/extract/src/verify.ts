@@ -2,9 +2,11 @@
  * Verification of the extracted models: nuXmv when available (any engine
  * through the `Checker` callback), otherwise an explicit-state check of the
  * standard properties. Every false property becomes a finding whose
- * counterexample is replayed as code events with their locations.
+ * counterexample is replayed as code events with their locations; a property
+ * whose counterexample needs what the analysis does not know (a state left
+ * `unknown`) is unknown instead, and not reported.
  */
-import { generateSmv, matchResults, type NuxmvOutput, type Trace } from '@provenflow/language';
+import { epistemicVerdict, generateSmv, unknownIn, matchResults, modelSpecs, type NuxmvOutput, type SpecDef, type Trace, type Verdict } from '@provenflow/language';
 import type { CounterexampleStep, ExtractedModel, Finding, SpecOrigin } from './models.js';
 
 /** Runs nuXmv on a model and returns its parsed output. */
@@ -16,6 +18,11 @@ export interface SpecVerdict {
     expression: string;
     verdict: 'true' | 'false' | 'unknown';
     by: 'nuxmv' | 'explicit' | 'none';
+    /**
+     * Why a verdict is unknown although a checker ran: its counterexample passes a state whose value
+     * the analysis does not know, or it held only on what the code may do, not on what it surely does.
+     */
+    unknownBecause?: string;
 }
 
 export interface VerificationResult {
@@ -24,44 +31,101 @@ export interface VerificationResult {
     errors: string[];
 }
 
+type Traced = { verdict: Verdict; trace?: Trace };
+
+/**
+ * Three-valued: a property is true when it holds for every value the analysis does not know (and,
+ * with a lower bound, on what the code surely does); false when a counterexample goes through
+ * known states only; otherwise unknown, and not reported.
+ */
 export async function verifyModels(models: ExtractedModel[], checker?: Checker, onModel?: (model: ExtractedModel, index: number, total: number) => Promise<void>): Promise<VerificationResult> {
     const result: VerificationResult = { findings: [], verdicts: [], errors: [] };
     for (const [index, m] of models.entries()) {
-        if (m.model.specs.length === 0) continue;
+        const specs = modelSpecs(m.model);
+        if (specs.length === 0) continue;
         await onModel?.(m, index, models.length);
-        let traces: Array<{ verdict: 'true' | 'false' | 'unknown'; trace?: Trace }> | undefined;
-        if (checker) {
-            try {
-                const output = await checker(generateSmv(m.model).text);
-                if (output.errors.length > 0) {
-                    result.errors.push(`${m.id}: ${output.errors[0]}`);
-                } else {
-                    traces = matchResults(m.model.specs, output.results).map(r => ({ verdict: r?.verdict ?? 'unknown', trace: r?.trace }));
-                }
-            } catch (error) {
-                result.errors.push(`${m.id}: ${(error as Error).message}`);
-            }
+        const traces = checker ? await checkModel(m, specs, checker, result.errors) : undefined;
+        const outcomes = specs.map((spec, i) => ({ spec, i, ...specOutcome(m, m.origins[spec.name ?? ''], traces?.[i], traces !== undefined) }));
+        const verdicts = boundedVerdicts(m, outcomes.map(o => ({ model: m.id, spec: o.spec.name ?? `spec_${o.i + 1}`, expression: o.spec.expression, verdict: o.verdict, by: o.by, ...(o.unknownBecause ? { unknownBecause: o.unknownBecause } : {}) })));
+        result.verdicts.push(...verdicts);
+        for (const o of outcomes) {
+            const origin = m.origins[o.spec.name ?? ''];
+            if (o.verdict === 'false' && origin) result.findings.push(toFinding(m, o.spec.name ?? '', o.spec.expression, origin, o.by === 'nuxmv' ? 'nuxmv' : 'graph', o.steps));
         }
-        m.model.specs.forEach((spec, i) => {
-            const origin = m.origins[spec.name ?? ''];
-            let verdict: SpecVerdict['verdict'] = 'unknown';
-            let by: SpecVerdict['by'] = 'none';
-            let steps: CounterexampleStep[] | undefined;
-            if (traces) {
-                verdict = traces[i].verdict;
-                by = 'nuxmv';
-                if (verdict === 'false' && traces[i].trace) steps = replay(m, traces[i].trace!.steps.map(s => s.values['state']).filter(Boolean));
-            } else if (origin?.fallback) {
-                const explicit = explicitCheck(m, origin);
-                verdict = explicit.holds ? 'true' : 'false';
-                by = 'explicit';
-                if (!explicit.holds && explicit.path) steps = replay(m, explicit.path);
-            }
-            result.verdicts.push({ model: m.id, spec: spec.name ?? `spec_${i + 1}`, expression: spec.expression, verdict, by });
-            if (verdict === 'false' && origin) result.findings.push(toFinding(m, spec.name ?? '', spec.expression, origin, by === 'nuxmv' ? 'nuxmv' : 'graph', steps));
-        });
     }
     return result;
+}
+
+/** nuXmv's verdicts and traces for the model's properties; undefined when it could not check it. */
+async function checkModel(m: ExtractedModel, specs: SpecDef[], checker: Checker, errors: string[]): Promise<Traced[] | undefined> {
+    try {
+        const output = await checker(generateSmv(m.model).text);
+        if (output.errors.length > 0) {
+            errors.push(`${m.id}: ${output.errors[0]}`);
+            return undefined;
+        }
+        return matchResults(specs, output.results).map(r => ({ verdict: r?.verdict ?? 'unknown', trace: r?.trace }));
+    } catch (error) {
+        errors.push(`${m.id}: ${(error as Error).message}`);
+        return undefined;
+    }
+}
+
+interface Outcome {
+    verdict: SpecVerdict['verdict'];
+    by: SpecVerdict['by'];
+    steps?: CounterexampleStep[];
+    unknownBecause?: string;
+}
+
+/** One property's verdict: nuXmv's when it ran, else the explicit check; a counterexample through an unknown state makes it unknown. */
+function specOutcome(m: ExtractedModel, origin: SpecOrigin | undefined, traced: Traced | undefined, checked: boolean): Outcome {
+    if (checked) {
+        const states = traced?.trace?.steps.map(s => s.values['state']).filter(Boolean) ?? [];
+        return withKnowledge(m, { verdict: traced?.verdict ?? 'unknown', by: 'nuxmv' }, states);
+    }
+    if (!origin?.fallback) return { verdict: 'unknown', by: 'none' };
+    const explicit = explicitCheck(m, origin);
+    return withKnowledge(m, { verdict: explicit.holds ? 'true' : 'false', by: 'explicit' }, explicit.path ?? []);
+}
+
+function withKnowledge(m: ExtractedModel, outcome: Outcome, states: string[]): Outcome {
+    if (outcome.verdict !== 'false') return outcome;
+    const trace: Trace = { description: '', type: 'Counterexample', steps: states.map((state, i) => ({ id: String(i), values: { state }, changed: [] })) };
+    const known = epistemicVerdict(m.model, 'false', trace);
+    if (known.verdict === 'unknown' && known.unknownAt) {
+        const at = m.values[known.unknownAt.state] ?? known.unknownAt.state;
+        return { ...outcome, verdict: 'unknown', unknownBecause: `the counterexample goes through ${at}, where ${known.unknownAt.attributes.join(', ')} is not known` };
+    }
+    return { ...outcome, steps: states.length > 0 ? replay(m, states) : undefined };
+}
+
+/** Upper bounds are true only when their lower bound is; lower bounds are not reported themselves. */
+function boundedVerdicts(m: ExtractedModel, verdicts: SpecVerdict[]): SpecVerdict[] {
+    const bounds = m.lowerBounds ?? {};
+    const lower = new Set(Object.values(bounds));
+    return verdicts
+        .filter(v => !lower.has(v.spec))
+        .map(v => {
+            const bound = verdicts.find(x => x.spec === bounds[v.spec]);
+            if (!bound || v.verdict !== 'true' || bound.verdict === 'true') return v;
+            if (bound.by === 'none' && reachedThroughKnown(m, m.origins[v.spec])) return v;
+            return { ...v, verdict: 'unknown', unknownBecause: 'it holds only through states whose value is not known' };
+        });
+}
+
+/** Without nuXmv, the lower bound of a reachability property: reached through states whose value is known. */
+function reachedThroughKnown(m: ExtractedModel, origin: SpecOrigin | undefined): boolean {
+    if (origin?.fallback !== 'reach') return false;
+    const known = new Set(m.model.states.filter(s => unknownIn(s).length === 0).map(s => s.name));
+    const succ = new Map<string, string[]>();
+    for (const t of m.model.transitions) if (known.has(t.source) && known.has(t.target)) succ.set(t.source, [...(succ.get(t.source) ?? []), t.target]);
+    const initials = m.model.states.filter(s => s.initial && known.has(s.name)).map(s => s.name);
+    const paths = bfs(initials, succ);
+    return (origin.states ?? []).every(v => {
+        const id = idOf(m, v);
+        return !!id && paths.has(id);
+    });
 }
 
 function toFinding(m: ExtractedModel, name: string, expression: string, origin: SpecOrigin, source: Finding['source'], steps?: CounterexampleStep[]): Finding {

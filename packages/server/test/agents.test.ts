@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PROVENFLOW_VERSION } from '@provenflow/extract';
 import { serveMcp } from '../src/mcp.js';
 
 const QUALITY = fileURLToPath(new URL('../../extract/test/fixtures/quality', import.meta.url));
@@ -53,7 +54,8 @@ describe('MCP server', () => {
     beforeAll(() => (dir = repository()));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-    async function session(requests: unknown[]): Promise<Array<{ id: number; result?: { content?: Array<{ text: string }>; tools?: Array<{ name: string }> }; error?: unknown }>> {
+    type Reply = { id: number; result?: { content?: Array<{ text: string }>; tools?: Array<{ name: string }>; structuredContent?: Record<string, any>; isError?: boolean }; error?: unknown };
+    async function session(requests: unknown[]): Promise<Reply[]> {
         const input = new PassThrough();
         const output = new PassThrough();
         const chunks: string[] = [];
@@ -83,6 +85,29 @@ describe('MCP server', () => {
         expect(replies[3].result!.content![0].text).toMatch(/totalPrice|cartTotal/);
         expect(replies[4].result!.content![0].text).toMatch(/duplicated-code/);
         expect(replies[5].error).toBeTruthy();
+        rmSync(join(dir, 'src/ui/coupons.ts'));
+    });
+
+    it('answers review_changes and propose_fix with RepairFeedback: what to keep true and where to edit', async () => {
+        writeFileSync(join(dir, 'src/ui/coupons.ts'), COPY);
+        const call = (id: number, name: string, args: Record<string, unknown>) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { path: dir, ...args } } });
+        const [review] = await session([call(1, 'review_changes', {})]);
+        const structured = review.result!.structuredContent!;
+        expect(structured['failing']).toBeGreaterThan(0);
+        const clone = (structured['findings'] as Array<Record<string, any>>).find(f => f['finding'].rule === 'duplicated-code')!;
+        expect(clone).toMatchObject({ attempt: 0, outcome: 'reported', finding: { file: 'src/ui/coupons.ts' } });
+        expect(clone['allowedNextEdits'].files).toContain('src/ui/coupons.ts');
+        expect(review.result!.content![0].text).toMatch(/RepairFeedback: [\s\S]*"allowedNextEdits"/);
+        const [fix, bad] = await session([
+            call(2, 'propose_fix', { rule: 'duplicated-code', file: 'src/ui/coupons.ts', line: clone['finding'].line }),
+            call(3, 'propose_fix', { rule: 'duplicated-code', file: 'src/ui/coupons.ts', llm: 'nope:model' })
+        ]);
+        const proposed = fix.result!.structuredContent!;
+        expect(Object.keys(proposed)).toEqual(['verified', 'by', 'attempts', 'diff', 'feedback']);
+        // Without a verified change, the agent gets the feedback to repair against instead.
+        if (!proposed['verified']) expect(proposed['feedback'][0].finding.rule).toBe('duplicated-code');
+        expect(bad.result!.isError).toBe(true);
+        rmSync(join(dir, 'src/ui/coupons.ts'));
     });
 });
 
@@ -110,9 +135,33 @@ describe.skipIf(!built)('pflow commands (built CLI)', () => {
         const r = pflow(['hook', 'post-edit'], JSON.stringify({ cwd: dir, tool_input: { file_path: join(dir, 'src/ui/coupons.ts') } }));
         expect(r.status).toBe(2);
         expect(r.stderr).toMatch(/duplicated-code/);
+        expect(r.stderr).toMatch(/RepairFeedback: [\s\S]*"allowedNextEdits"/);
         expect(pflow(['hook', 'stop'], JSON.stringify({ cwd: dir, stop_hook_active: true })).status).toBe(0);
         rmSync(join(dir, 'src/ui/coupons.ts'));
         expect(pflow(['hook', 'stop'], JSON.stringify({ cwd: dir })).status).toBe(0);
+    });
+
+    it('extract: --llm-repair-attempts takes a whole number of 1 or more', () => {
+        const r = pflow(['extract', '.', '--no-analyzers', '--llm-repair-attempts', '0', '-q']);
+        expect(r.status).not.toBe(0);
+        expect(r.stderr).toMatch(/--llm-repair-attempts takes a whole number of 1 or more, not '0'/);
+    });
+
+    it('calibrate-review: rules to the summary, ignore entries and exemplars from the answers and the reports', () => {
+        const version = PROVENFLOW_VERSION;
+        const labels = ['a', 'b', 'c', 'd', 'e'].map((s, i) => ({ key: `flag-argument|${s}|src/x.ts`, rule: 'flag-argument', verdict: i ? 'false-positive' : 'fixed', reply: 'Not used that way.', pull: 3, version }));
+        writeFileSync(join(dir, 'answers.json'), JSON.stringify({ repository: 'o/r', labels }));
+        const finding = { rule: 'flag-argument', category: 'practice', severity: 'info', subject: 'b', message: 'm', fix: 'f', loc: { file: 'src/x.ts', line: 1 }, source: 'analysis', suggestedPatch: { diff: '+fixed', verified: true, note: 'ok' } };
+        writeFileSync(join(dir, 'report.json'), JSON.stringify({ findings: [finding] }));
+        const r = pflow(['calibrate-review', '.', '--feedback', 'answers.json', '--report', 'report.json', '--write', '--config', 'calibrated.json']);
+        expect(r.status).toBe(0);
+        expect(r.stdout).toMatch(/\| flag-argument \| 5 \| 4 \| 1 \| 0 \| 20% \| 100% \| \*\*summary\*\*/);
+        expect(JSON.parse(readFileSync(join(dir, 'calibrated.json'), 'utf8'))).toEqual({
+            review: { rules: { 'flag-argument': 'summary' } },
+            ignore: [{ rule: 'flag-argument', subject: 'b', file: 'src/x.ts', reason: 'Not used that way. (#3)' }]
+        });
+        expect(JSON.parse(readFileSync(join(dir, '.provenflow/exemplars.json'), 'utf8')).exemplars).toMatchObject([{ rule: 'flag-argument', diff: '+fixed', accepted: false }]);
+        expect(pflow(['calibrate-review', '.', '--feedback', 'none.json', '--report', 'none.json']).status).toBe(2);
     });
 
     it('compare: the quality of two versions side by side', () => {

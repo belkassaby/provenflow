@@ -7,18 +7,47 @@
  * - `find_existing_code`: functions of the project similar to a snippet the agent is about to
  *   write — so that it reuses a helper instead of re-implementing it;
  * - `review_changes`: the findings on the lines changed since a revision (default HEAD: the
- *   uncommitted work), with their fixes;
- * - `propose_fix`: the analysis's own verified fix for one finding, as a diff.
+ *   uncommitted work), with their fixes, and for each one to fix its RepairFeedback (repair.ts in
+ *   extract): what must hold after the change, the counterexample, and the lines and invariants an
+ *   edit may touch (also as structuredContent);
+ * - `propose_fix`: the analysis's own verified fix for one finding, as a diff; with `llm`, the LLM's
+ *   fix, repaired against the checks' RepairFeedback up to `attempts` times. A fix is verified only by
+ *   re-running the analysis, the model checks and the build, never on the LLM's word; when none is,
+ *   the RepairFeedback says why, for the agent to repair it itself.
  */
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
-import { changeContext, extractProject, fixWithoutLlm, formatFindings, functionLabel, limitsFor, projectReader, PROVENFLOW_VERSION, qualitySection, runReview, similarToSnippet, STANDARDS, type ExtractionResult } from '@provenflow/extract';
+import {
+    changeContext,
+    DEFAULT_REPAIR_ATTEMPTS,
+    extractProject,
+    feedbackBlock,
+    findingFeedback,
+    fixWithLlm,
+    fixWithoutLlm,
+    formatFindings,
+    functionLabel,
+    limitsFor,
+    projectReader,
+    providerFromSpec,
+    PROVENFLOW_VERSION,
+    qualitySection,
+    runReview,
+    similarToSnippet,
+    STANDARDS,
+    type ExtractionResult,
+    type Finding,
+    type RepairFeedback
+} from '@provenflow/extract';
+
+/** A tool's answer: text, and optionally the same as JSON (MCP structuredContent). */
+type ToolOutput = string | { text: string; structured: Record<string, unknown> };
 
 interface Tool {
     name: string;
     description: string;
     inputSchema: Record<string, unknown>;
-    run: (args: Record<string, unknown>) => Promise<string>;
+    run: (args: Record<string, unknown>) => Promise<ToolOutput>;
 }
 
 const path = (args: Record<string, unknown>) => resolve(typeof args['path'] === 'string' ? args['path'] : process.cwd());
@@ -49,26 +78,51 @@ const TOOLS: Tool[] = [
         run: async args => {
             const run = await runReview(path(args), { ...quick, analyzers: args['analyzers'] === true, base: typeof args['base'] === 'string' ? args['base'] : 'HEAD', scope: args['files'] === true ? 'files' : 'lines', failOn: 'warning' });
             const head = run.relevant.length ? `${run.relevant.length} finding(s) on the changed code (${run.failing.length} to fix before committing):` : 'No finding on the changed code.';
-            return [head, ...run.extras, '', formatFindings({ ...run.result, findings: run.relevant })].join('\n').trim();
+            const { models, verdicts } = run.result;
+            const text = [head, ...run.extras, '', formatFindings({ ...run.result, findings: run.relevant }), '', feedbackBlock(run.failing, models, verdicts)].join('\n').trim();
+            return { text, structured: { failing: run.failing.length, findings: run.failing.map(f => findingFeedback(f, models, verdicts)) } };
         }
     },
     {
         name: 'propose_fix',
         description: 'The verified automatic fix ProvenFlow can make for one finding (from review_changes), as a diff; or a draft saying where the code has to change.',
-        inputSchema: { type: 'object', properties: { path: { type: 'string' }, rule: { type: 'string' }, file: { type: 'string' }, line: { type: 'number' } }, required: ['rule', 'file'] },
+        inputSchema: {
+            type: 'object',
+            properties: {
+                path: { type: 'string' },
+                rule: { type: 'string' },
+                file: { type: 'string' },
+                line: { type: 'number' },
+                llm: { type: 'string', description: 'Ask this LLM for the fix (anthropic:<model>, openai:<model>, ollama:<model>) instead of the automatic fix.' },
+                attempts: { type: 'number', description: `With llm: changes to try, each rejected one repaired against its RepairFeedback (default ${DEFAULT_REPAIR_ATTEMPTS}).` }
+            },
+            required: ['rule', 'file']
+        },
         run: async args => {
             const root = path(args);
             const ctx = await changeContext(root, quick);
             const findings = ctx.baseline.findings.filter(f => f.rule === args['rule'] && f.loc?.file === args['file']);
             const finding = findings.sort((a, b) => Math.abs((a.loc?.line ?? 0) - Number(args['line'] ?? 0)) - Math.abs((b.loc?.line ?? 0) - Number(args['line'] ?? 0)))[0];
             if (!finding) return `No ${String(args['rule'])} finding in ${String(args['file'])}.`;
-            const change = await fixWithoutLlm(ctx, finding, quick);
-            if (change.error || !change.finding.suggestedPatch) return change.error ?? 'No change proposed.';
-            const p = change.finding.suggestedPatch;
-            return `${p.verified ? 'Verified' : 'Not verified'} (${p.by ?? 'quick fix'}): ${p.note}\n\n${p.diff}`;
+            const change = typeof args['llm'] === 'string' ? await fixWithLlm(ctx, finding, providerFromSpec(args['llm']), undefined, Number(args['attempts'] ?? DEFAULT_REPAIR_ATTEMPTS)) : await fixWithoutLlm(ctx, finding, quick);
+            return fixOutput(change.finding, change.error, findingFeedback(finding, ctx.baseline.models, ctx.baseline.verdicts));
         }
     }
 ];
+
+/** A proposed fix: the diff when verified; otherwise why not, with the RepairFeedback to repair against. */
+function fixOutput(finding: Finding, error: string | undefined, reported: RepairFeedback): ToolOutput {
+    const p = finding.suggestedPatch;
+    const feedback = p?.repair?.feedback.length ? p.repair.feedback : [reported];
+    const structured = { verified: p?.verified === true, by: p?.by, attempts: p?.repair?.attempts ?? (p ? 1 : 0), diff: p?.diff, feedback: p?.verified ? [] : feedback };
+    if (!p || error) return { text: `${error ?? 'No change proposed.'}\n\n${json(feedback)}`, structured };
+    const head = `${p.verified ? 'Verified' : 'Not verified'} (${p.by ?? 'quick fix'}${p.repair ? `, ${p.repair.attempts} attempt(s)` : ''}): ${p.note}\n\n${p.diff}`;
+    return { text: p.verified ? head : `${head}\n\nWhy it was rejected (RepairFeedback):\n${json(feedback)}`, structured };
+}
+
+function json(value: unknown): string {
+    return `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
+}
 
 function conventions(result: ExtractionResult): string {
     const config = result.config;
@@ -134,8 +188,9 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
             const tool = TOOLS.find(t => t.name === params['name']);
             if (!tool) return { error: { code: -32602, message: `Unknown tool ${String(params['name'])}` } };
             try {
-                const text = await tool.run((params['arguments'] as Record<string, unknown>) ?? {});
-                return { result: { content: [{ type: 'text', text }] } };
+                const output = await tool.run((params['arguments'] as Record<string, unknown>) ?? {});
+                if (typeof output === 'string') return { result: { content: [{ type: 'text', text: output }] } };
+                return { result: { content: [{ type: 'text', text: output.text }], structuredContent: output.structured } };
             } catch (error) {
                 return { result: { content: [{ type: 'text', text: (error as Error).message }], isError: true } };
             }

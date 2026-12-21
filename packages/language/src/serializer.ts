@@ -1,3 +1,4 @@
+import { policyText } from './deontic.js';
 import { attributeTypeToString, type DiagramModel, type StateDef } from './model.js';
 
 /**
@@ -50,7 +51,15 @@ export function serializeDiagram(model: DiagramModel): string {
         for (const s of model.specs) out.push(`${s.kind}${s.name ? ` NAME ${s.name} :=` : ''} ${s.expression};`);
     }
 
+    out.push(...policySection(model));
+
     return out.join('\n') + '\n';
+}
+
+/** FORBIDDEN / OBLIGATED / PERMITTED lines, after a blank line; nothing without policies. */
+function policySection(model: DiagramModel): string[] {
+    const policies = model.policies ?? [];
+    return policies.length === 0 ? [] : ['', ...policies.map(policyText)];
 }
 
 function serializeState(state: StateDef, model: DiagramModel): string {
