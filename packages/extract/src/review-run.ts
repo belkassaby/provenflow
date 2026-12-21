@@ -9,8 +9,10 @@
  *   nothing of it).
  */
 import { join, resolve } from 'node:path';
-import { loadConfig, type ProvenflowConfig } from './config.js';
+import { agentPolicyFindings, agentPolicyText } from './agent-policy.js';
+import { loadConfig, type AgentDeonticPolicy, type ProvenflowConfig } from './config.js';
 import { readSafe } from './fixes.js';
+import { readerAt } from './fix-pr.js';
 import { agentLines, baselinePath, baselineReference, baseOverrides, changeTestFindings, compareWithReference, failing, findingsReference, orientToChange, readBaseline, type AgentLines } from './gate.js';
 import { extractProject, type ExtractionResult, type ExtractOptions } from './project.js';
 import type { Finding, Severity } from './models.js';
@@ -78,7 +80,7 @@ export async function runReview(folder: string, options: ReviewOptions = {}): Pr
         if (options.newOnly && options.base) await withoutBaseFindings(run, root, options.base, options);
     }
     if (options.baseline !== false) withBaseline(run, root, options.baseline || undefined);
-    if (changed && options.base) withAgents(run, root, options.base, changed);
+    if (changed && options.base) withAgents(run, root, options.base, changed, !!(options.osv || config.advisories?.osv));
     const agents = run.agents?.commits.length ? { lines: run.agents.lines, policy: config.agents ?? {} } : undefined;
     run.failing = failing(run.relevant, options.failOn ?? 'error', agents);
     await withSummary(run, root, options);
@@ -143,7 +145,7 @@ function withBaseline(run: ReviewRun, root: string, file: string | undefined): v
     if (run.stale) run.extras.push(`${run.stale} baseline entr${run.stale === 1 ? 'y no longer occurs' : 'ies no longer occur'}: run \`pflow baseline --update\` to tighten it.`);
 }
 
-function withAgents(run: ReviewRun, root: string, base: string, changed: ChangedLines): void {
+function withAgents(run: ReviewRun, root: string, base: string, changed: ChangedLines, osv: boolean): void {
     run.agents = agentLines(root, base, changed, run.config.agents);
     const skipped = run.agents.skipped ?? [];
     if (skipped.length) run.notes.push(`Agent Trace: ${skipped.length} malformed entr${skipped.length === 1 ? 'y' : 'ies'} skipped (${skipped.slice(0, 3).join('; ')}${skipped.length > 3 ? '; …' : ''}).`);
@@ -152,6 +154,16 @@ function withAgents(run: ReviewRun, root: string, base: string, changed: Changed
     const policy = run.config.agents ?? {};
     const traced = run.agents.traced ? ` (${run.agents.traced} attributed to an AI by Agent Trace records)` : '';
     run.extras.push(`${run.agents.commits.length} commit(s) by coding agents wrote ${lines} of the changed lines${traced}: findings there fail at ${policy.failOn ?? 'warning'} level${policy.requireTests !== false ? ', and changes need tests' : ''}.`);
+    withAgentPolicies(run, root, base, changed, { policies: policy.deontic ?? [], osv });
+}
+
+/** The violations of the deontic policies for agent-written lines (agent-policy.ts), whatever the baseline says. */
+function withAgentPolicies(run: ReviewRun, root: string, base: string, changed: ChangedLines, { policies, osv }: { policies: AgentDeonticPolicy[]; osv: boolean }): void {
+    if (!policies.length || !run.agents) return;
+    const change = { agent: run.agents.lines, changed, commits: run.agents.commits, facts: run.result.facts, findings: run.result.findings, osv, read: projectReader(root), readBase: readerAt(root, base) };
+    const violations = agentPolicyFindings(policies, change);
+    run.relevant = [...run.relevant, ...violations];
+    run.extras.push(`Deontic policies for agent-written code: ${policies.map(agentPolicyText).join('; ')}: ${violations.length ? `${violations.length} violation(s)` : 'kept'}.`);
 }
 
 /** The text of a file of the project. */

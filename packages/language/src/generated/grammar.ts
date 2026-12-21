@@ -69,7 +69,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@36"
+              "$ref": "#/rules@37"
             },
             "arguments": []
           },
@@ -178,6 +178,13 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
               "$ref": "#/rules@18"
             },
             "arguments": []
+          },
+          {
+            "$type": "RuleCall",
+            "rule": {
+              "$ref": "#/rules@19"
+            },
+            "arguments": []
           }
         ]
       },
@@ -235,7 +242,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@36"
+                "$ref": "#/rules@37"
               },
               "arguments": []
             }
@@ -387,7 +394,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
         "terminal": {
           "$type": "RuleCall",
           "rule": {
-            "$ref": "#/rules@36"
+            "$ref": "#/rules@37"
           },
           "arguments": []
         }
@@ -409,7 +416,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@33"
+                "$ref": "#/rules@34"
               },
               "arguments": []
             }
@@ -425,7 +432,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@33"
+                "$ref": "#/rules@34"
               },
               "arguments": []
             }
@@ -486,7 +493,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@36"
+                "$ref": "#/rules@37"
               },
               "arguments": []
             }
@@ -561,7 +568,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@36"
+                "$ref": "#/rules@37"
               },
               "arguments": []
             }
@@ -573,7 +580,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@39"
+                "$ref": "#/rules@40"
               },
               "arguments": []
             },
@@ -652,7 +659,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@33"
+                    "$ref": "#/rules@34"
                   },
                   "arguments": []
                 }
@@ -668,7 +675,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@33"
+                    "$ref": "#/rules@34"
                   },
                   "arguments": []
                 }
@@ -709,7 +716,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
               "terminal": {
                 "$type": "RuleCall",
                 "rule": {
-                  "$ref": "#/rules@36"
+                  "$ref": "#/rules@37"
                 },
                 "arguments": []
               },
@@ -745,6 +752,22 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
       "definition": {
         "$type": "Alternatives",
         "elements": [
+          {
+            "$type": "Group",
+            "elements": [
+              {
+                "$type": "Action",
+                "inferredType": {
+                  "$type": "InferredType",
+                  "name": "UnknownValue"
+                }
+              },
+              {
+                "$type": "Keyword",
+                "value": "unknown"
+              }
+            ]
+          },
           {
             "$type": "Group",
             "elements": [
@@ -792,7 +815,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@33"
+                    "$ref": "#/rules@34"
                   },
                   "arguments": []
                 }
@@ -816,7 +839,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@36"
+                    "$ref": "#/rules@37"
                   },
                   "arguments": []
                 }
@@ -847,7 +870,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
               "terminal": {
                 "$type": "RuleCall",
                 "rule": {
-                  "$ref": "#/rules@36"
+                  "$ref": "#/rules@37"
                 },
                 "arguments": []
               },
@@ -871,7 +894,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
               "terminal": {
                 "$type": "RuleCall",
                 "rule": {
-                  "$ref": "#/rules@36"
+                  "$ref": "#/rules@37"
                 },
                 "arguments": []
               },
@@ -893,7 +916,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@39"
+                    "$ref": "#/rules@40"
                   },
                   "arguments": []
                 }
@@ -915,7 +938,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@19"
+                    "$ref": "#/rules@20"
                   },
                   "arguments": []
                 }
@@ -981,7 +1004,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@34"
+                    "$ref": "#/rules@35"
                   },
                   "arguments": []
                 }
@@ -1018,7 +1041,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
               "terminal": {
                 "$type": "RuleCall",
                 "rule": {
-                  "$ref": "#/rules@36"
+                  "$ref": "#/rules@37"
                 },
                 "arguments": []
               },
@@ -1037,7 +1060,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@19"
+                "$ref": "#/rules@20"
               },
               "arguments": []
             }
@@ -1079,7 +1102,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@19"
+                "$ref": "#/rules@20"
               },
               "arguments": []
             }
@@ -1137,7 +1160,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@36"
+                    "$ref": "#/rules@37"
                   },
                   "arguments": []
                 }
@@ -1156,10 +1179,135 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@19"
+                "$ref": "#/rules@20"
               },
               "arguments": []
             }
+          },
+          {
+            "$type": "Keyword",
+            "value": ";",
+            "cardinality": "?"
+          }
+        ]
+      },
+      "entry": false,
+      "fragment": false,
+      "parameters": []
+    },
+    {
+      "$type": "ParserRule",
+      "name": "Policy",
+      "definition": {
+        "$type": "Group",
+        "elements": [
+          {
+            "$type": "Assignment",
+            "feature": "kind",
+            "operator": "=",
+            "terminal": {
+              "$type": "Alternatives",
+              "elements": [
+                {
+                  "$type": "Keyword",
+                  "value": "FORBIDDEN"
+                },
+                {
+                  "$type": "Keyword",
+                  "value": "OBLIGATED"
+                },
+                {
+                  "$type": "Keyword",
+                  "value": "PERMITTED"
+                }
+              ]
+            }
+          },
+          {
+            "$type": "Group",
+            "elements": [
+              {
+                "$type": "Keyword",
+                "value": "NAME"
+              },
+              {
+                "$type": "Assignment",
+                "feature": "name",
+                "operator": "=",
+                "terminal": {
+                  "$type": "RuleCall",
+                  "rule": {
+                    "$ref": "#/rules@37"
+                  },
+                  "arguments": []
+                }
+              },
+              {
+                "$type": "Keyword",
+                "value": ":="
+              }
+            ],
+            "cardinality": "?"
+          },
+          {
+            "$type": "Assignment",
+            "feature": "expression",
+            "operator": "=",
+            "terminal": {
+              "$type": "RuleCall",
+              "rule": {
+                "$ref": "#/rules@20"
+              },
+              "arguments": []
+            }
+          },
+          {
+            "$type": "Alternatives",
+            "elements": [
+              {
+                "$type": "Group",
+                "elements": [
+                  {
+                    "$type": "Keyword",
+                    "value": "UNLESS"
+                  },
+                  {
+                    "$type": "Assignment",
+                    "feature": "unless",
+                    "operator": "=",
+                    "terminal": {
+                      "$type": "RuleCall",
+                      "rule": {
+                        "$ref": "#/rules@20"
+                      },
+                      "arguments": []
+                    }
+                  }
+                ]
+              },
+              {
+                "$type": "Group",
+                "elements": [
+                  {
+                    "$type": "Keyword",
+                    "value": "BEFORE"
+                  },
+                  {
+                    "$type": "Assignment",
+                    "feature": "before",
+                    "operator": "=",
+                    "terminal": {
+                      "$type": "RuleCall",
+                      "rule": {
+                        "$ref": "#/rules@20"
+                      },
+                      "arguments": []
+                    }
+                  }
+                ]
+              }
+            ],
+            "cardinality": "?"
           },
           {
             "$type": "Keyword",
@@ -1178,7 +1326,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
       "definition": {
         "$type": "RuleCall",
         "rule": {
-          "$ref": "#/rules@20"
+          "$ref": "#/rules@21"
         },
         "arguments": []
       },
@@ -1189,65 +1337,6 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
     {
       "$type": "ParserRule",
       "name": "Implication",
-      "inferredType": {
-        "$type": "InferredType",
-        "name": "Expression"
-      },
-      "definition": {
-        "$type": "Group",
-        "elements": [
-          {
-            "$type": "RuleCall",
-            "rule": {
-              "$ref": "#/rules@21"
-            },
-            "arguments": []
-          },
-          {
-            "$type": "Group",
-            "elements": [
-              {
-                "$type": "Action",
-                "inferredType": {
-                  "$type": "InferredType",
-                  "name": "BinaryExpression"
-                },
-                "feature": "left",
-                "operator": "="
-              },
-              {
-                "$type": "Assignment",
-                "feature": "operator",
-                "operator": "=",
-                "terminal": {
-                  "$type": "Keyword",
-                  "value": "->"
-                }
-              },
-              {
-                "$type": "Assignment",
-                "feature": "right",
-                "operator": "=",
-                "terminal": {
-                  "$type": "RuleCall",
-                  "rule": {
-                    "$ref": "#/rules@20"
-                  },
-                  "arguments": []
-                }
-              }
-            ],
-            "cardinality": "?"
-          }
-        ]
-      },
-      "entry": false,
-      "fragment": false,
-      "parameters": []
-    },
-    {
-      "$type": "ParserRule",
-      "name": "Equivalence",
       "inferredType": {
         "$type": "InferredType",
         "name": "Expression"
@@ -1280,6 +1369,65 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "operator": "=",
                 "terminal": {
                   "$type": "Keyword",
+                  "value": "->"
+                }
+              },
+              {
+                "$type": "Assignment",
+                "feature": "right",
+                "operator": "=",
+                "terminal": {
+                  "$type": "RuleCall",
+                  "rule": {
+                    "$ref": "#/rules@21"
+                  },
+                  "arguments": []
+                }
+              }
+            ],
+            "cardinality": "?"
+          }
+        ]
+      },
+      "entry": false,
+      "fragment": false,
+      "parameters": []
+    },
+    {
+      "$type": "ParserRule",
+      "name": "Equivalence",
+      "inferredType": {
+        "$type": "InferredType",
+        "name": "Expression"
+      },
+      "definition": {
+        "$type": "Group",
+        "elements": [
+          {
+            "$type": "RuleCall",
+            "rule": {
+              "$ref": "#/rules@23"
+            },
+            "arguments": []
+          },
+          {
+            "$type": "Group",
+            "elements": [
+              {
+                "$type": "Action",
+                "inferredType": {
+                  "$type": "InferredType",
+                  "name": "BinaryExpression"
+                },
+                "feature": "left",
+                "operator": "="
+              },
+              {
+                "$type": "Assignment",
+                "feature": "operator",
+                "operator": "=",
+                "terminal": {
+                  "$type": "Keyword",
                   "value": "<->"
                 }
               },
@@ -1290,7 +1438,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@22"
+                    "$ref": "#/rules@23"
                   },
                   "arguments": []
                 }
@@ -1317,7 +1465,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@23"
+              "$ref": "#/rules@24"
             },
             "arguments": []
           },
@@ -1362,7 +1510,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@23"
+                    "$ref": "#/rules@24"
                   },
                   "arguments": []
                 }
@@ -1389,7 +1537,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@24"
+              "$ref": "#/rules@25"
             },
             "arguments": []
           },
@@ -1421,7 +1569,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@24"
+                    "$ref": "#/rules@25"
                   },
                   "arguments": []
                 }
@@ -1448,7 +1596,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@25"
+              "$ref": "#/rules@26"
             },
             "arguments": []
           },
@@ -1497,7 +1645,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@25"
+                    "$ref": "#/rules@26"
                   },
                   "arguments": []
                 }
@@ -1524,7 +1672,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@26"
+              "$ref": "#/rules@27"
             },
             "arguments": []
           },
@@ -1554,7 +1702,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@26"
+                    "$ref": "#/rules@27"
                   },
                   "arguments": []
                 }
@@ -1564,7 +1712,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@27"
+              "$ref": "#/rules@28"
             },
             "arguments": []
           }
@@ -1598,7 +1746,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@31"
+                "$ref": "#/rules@32"
               },
               "arguments": []
             }
@@ -1610,7 +1758,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
             "terminal": {
               "$type": "RuleCall",
               "rule": {
-                "$ref": "#/rules@25"
+                "$ref": "#/rules@26"
               },
               "arguments": []
             }
@@ -1634,7 +1782,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@28"
+              "$ref": "#/rules@29"
             },
             "arguments": []
           },
@@ -1691,7 +1839,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@28"
+                    "$ref": "#/rules@29"
                   },
                   "arguments": []
                 }
@@ -1718,7 +1866,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@29"
+              "$ref": "#/rules@30"
             },
             "arguments": []
           },
@@ -1759,7 +1907,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@29"
+                    "$ref": "#/rules@30"
                   },
                   "arguments": []
                 }
@@ -1786,7 +1934,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@30"
+              "$ref": "#/rules@31"
             },
             "arguments": []
           },
@@ -1831,7 +1979,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@30"
+                    "$ref": "#/rules@31"
                   },
                   "arguments": []
                 }
@@ -1890,7 +2038,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@30"
+                    "$ref": "#/rules@31"
                   },
                   "arguments": []
                 }
@@ -1900,7 +2048,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@32"
+              "$ref": "#/rules@33"
             },
             "arguments": []
           }
@@ -1995,7 +2143,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
               {
                 "$type": "RuleCall",
                 "rule": {
-                  "$ref": "#/rules@19"
+                  "$ref": "#/rules@20"
                 },
                 "arguments": []
               },
@@ -2044,7 +2192,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@19"
+                    "$ref": "#/rules@20"
                   },
                   "arguments": []
                 }
@@ -2102,7 +2250,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@38"
+                    "$ref": "#/rules@39"
                   },
                   "arguments": []
                 }
@@ -2132,6 +2280,64 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "$type": "Action",
                 "inferredType": {
                   "$type": "InferredType",
+                  "name": "KnownPredicate"
+                }
+              },
+              {
+                "$type": "Assignment",
+                "feature": "operator",
+                "operator": "=",
+                "terminal": {
+                  "$type": "Alternatives",
+                  "elements": [
+                    {
+                      "$type": "Keyword",
+                      "value": "is_known"
+                    },
+                    {
+                      "$type": "Keyword",
+                      "value": "is_unknown"
+                    }
+                  ]
+                }
+              },
+              {
+                "$type": "Keyword",
+                "value": "("
+              },
+              {
+                "$type": "Assignment",
+                "feature": "attribute",
+                "operator": "=",
+                "terminal": {
+                  "$type": "CrossReference",
+                  "type": {
+                    "$ref": "#/rules@4"
+                  },
+                  "terminal": {
+                    "$type": "RuleCall",
+                    "rule": {
+                      "$ref": "#/rules@37"
+                    },
+                    "arguments": []
+                  },
+                  "deprecatedSyntax": false,
+                  "isMulti": false
+                }
+              },
+              {
+                "$type": "Keyword",
+                "value": ")"
+              }
+            ]
+          },
+          {
+            "$type": "Group",
+            "elements": [
+              {
+                "$type": "Action",
+                "inferredType": {
+                  "$type": "InferredType",
                   "name": "NameReference"
                 }
               },
@@ -2142,7 +2348,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
                 "terminal": {
                   "$type": "RuleCall",
                   "rule": {
-                    "$ref": "#/rules@36"
+                    "$ref": "#/rules@37"
                   },
                   "arguments": []
                 }
@@ -2170,7 +2376,7 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@38"
+              "$ref": "#/rules@39"
             },
             "arguments": []
           }
@@ -2190,14 +2396,14 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@37"
+              "$ref": "#/rules@38"
             },
             "arguments": []
           },
           {
             "$type": "RuleCall",
             "rule": {
-              "$ref": "#/rules@38"
+              "$ref": "#/rules@39"
             },
             "arguments": []
           }
@@ -2296,5 +2502,5 @@ export const StateDiagramGrammar = (): Grammar => loadedStateDiagramGrammar ?? (
   "imports": [],
   "interfaces": [],
   "types": [],
-  "$comment": "/******************************************************************************\\n * State Diagram language (.pflow)\\n *\\n * A textual description of an unlabelled, directed, finite state transition\\n * system M = (S, ->, L) together with the atoms/attributes labelling each\\n * state and the temporal properties to verify with nuXmv.\\n *\\n *   diagram ResourceMonitor\\n *\\n *   attributes {\\n *     status  : { ready, busy };\\n *     request : boolean;\\n *   }\\n *\\n *   initial state s0 { status = ready, request = TRUE } at (80, 80)\\n *   state s1 { status = busy, request = TRUE }\\n *\\n *   s0 -> s1;\\n *   s1 -> s0 : \\"release\\";\\n *\\n *   LTLSPEC G (request -> F status = busy);\\n ******************************************************************************/"
+  "$comment": "/******************************************************************************\\n * State Diagram language (.pflow)\\n *\\n * A textual description of an unlabelled, directed, finite state transition\\n * system M = (S, ->, L) together with the atoms/attributes labelling each\\n * state and the temporal properties to verify with nuXmv.\\n *\\n *   diagram ResourceMonitor\\n *\\n *   attributes {\\n *     status  : { ready, busy };\\n *     request : boolean;\\n *   }\\n *\\n *   initial state s0 { status = ready, request = TRUE } at (80, 80)\\n *   state s1 { status = busy, request = TRUE }\\n *\\n *   s0 -> s1;\\n *   s1 -> s0 : \\"release\\";\\n *\\n *   LTLSPEC G (request -> F status = busy);\\n *\\n * A state may leave an attribute \`unknown\` (what the code does there is not\\n * known: an unresolved call, reflection, an unanalysed dependency), which\\n * properties test with is_known(a) / is_unknown(a). Deontic policies are\\n * sugar over the specifications:\\n *\\n *   FORBIDDEN status = busy UNLESS O request;\\n *   OBLIGATED request BEFORE status = busy;\\n *   PERMITTED status = ready;\\n ******************************************************************************/"
 }`));

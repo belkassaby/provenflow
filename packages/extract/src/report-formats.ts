@@ -113,8 +113,22 @@ function sarifResult({ f, hash, occurrence }: { f: Finding; hash: string; occurr
         locations: f.loc ? [{ physicalLocation: { artifactLocation: { uri: f.loc.file }, region: region(f.loc.line, f.endLine) } }] : [],
         relatedLocations: (f.related ?? []).slice(0, 10).map((l, i) => ({ id: i, physicalLocation: { artifactLocation: { uri: l.file }, region: region(l.line) } })),
         partialFingerprints: { 'provenflow/v1': hash, primaryLocationLineHash: `${hash.slice(0, 16)}:${occurrence}` },
+        ...codeFlows(f),
         ...(f.measure ? { properties: { measure: f.measure } } : {})
     };
+}
+
+/** The counterexample as a SARIF code flow: each step, its code event and where it is (at most 30 steps). */
+function codeFlows(f: Finding): { codeFlows?: unknown[] } {
+    const steps = f.counterexample ?? [];
+    if (steps.length < 2) return {};
+    const locations = steps.slice(0, 30).map((s, i) => ({
+        location: {
+            ...(s.loc ? { physicalLocation: { artifactLocation: { uri: s.loc.file }, region: { startLine: s.loc.line } } } : {}),
+            message: { text: `${i}. ${s.event ? `${s.event} -> ` : ''}${s.state}` }
+        }
+    }));
+    return { codeFlows: [{ message: { text: 'Counterexample' }, threadFlows: [{ locations }] }] };
 }
 
 function level(severity: Finding['severity']): 'error' | 'warning' | 'note' {

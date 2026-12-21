@@ -1,5 +1,5 @@
 import { effect, Injectable, inject, signal } from '@angular/core';
-import { exportToFramework, generateNotebook, generatePython, generatePythonTests, walkThrough, type Framework, type GeneratedPython } from '@provenflow/language';
+import { exportToFramework, generateNotebook, generatePython, generatePythonTests, modelSpecs, walkThrough, type Framework, type GeneratedPython } from '@provenflow/language';
 import { DiagramStore } from './diagram-store';
 import { downloadText } from './file-io';
 
@@ -112,11 +112,11 @@ if __name__ == "__main__":
     }
 
     private counterexamples(): Array<{ property: string; states: string[]; loopStart?: number }> {
-        const model = this.store.model();
+        const specs = modelSpecs(this.store.model());
         const v = this.store.verification();
         const current = v && !v.running && !v.stale ? v : null;
         return (current?.results ?? []).flatMap((r, i) =>
-            r?.trace ? [{ property: model.specs[i]?.name ?? model.specs[i]?.expression ?? '', states: r.trace.steps.map(s => s.values['state'] ?? ''), loopStart: r.trace.loopStart }] : []
+            r?.trace ? [{ property: specs[i]?.name ?? specs[i]?.expression ?? '', states: r.trace.steps.map(s => s.values['state'] ?? ''), loopStart: r.trace.loopStart }] : []
         );
     }
 

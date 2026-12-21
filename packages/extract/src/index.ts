@@ -13,6 +13,9 @@ export { detectChecks, runChecks, type CheckCommand, type CheckResult } from './
 export * from './review.js';
 export * from './review-feedback.js';
 export * from './review-placement.js';
+export * from './review-calibration.js';
+export * from './mutation-gate.js';
+export * from './agent-policy.js';
 export * from './review-summary.js';
 export { azureBase, azureDescription, azureMarkdown, azureTargetFromEnv, publishAzureReview, publishAzureStatus, type AzurePublishResult, type AzureReview, type AzureState, type AzureTarget } from './azure-devops.js';
 export * from './version.js';
@@ -30,6 +33,7 @@ export { readInstructions, rulesFromInstructions, validateFragment, mergeConfigs
 export { mutateLine, planMutants, runMutation, type MutationRun, type MutantResult } from './mutation.js';
 export { runReview, projectReader, type ReviewOptions, type ReviewRun } from './review-run.js';
 export type { QualityMetrics, QualityResult } from './quality/index.js';
+export { DEFAULT_REPAIR_ATTEMPTS, allowedNextEdits, feedbackBlock, findingFeedback, patchFeedback, recordingRerun, repairLoop, repairPrompt, violationOf, type AllowedEdits, type RepairFeedback, type RepairOutcome, type RepairResult, type RepairStep, type RepairViolation } from './repair.js';
 export { fixWithLlm, verifyVersion, type ChangeContext, type ChangeEvent, type SingleChange } from './single-change.js';
 export * from './report.js';
 export { precisionMarkdown, precisionOf, totalPrecision, type PrecisionProject, type PrecisionRow } from './precision.js';
@@ -40,7 +44,7 @@ export { listSourceFiles } from './scan.js';
 export { maskSecret, securityFindings } from './security/index.js';
 export { CATALOGUE, catalogueMarkdown, practiceOf, selectedPractices, type Practice, type PracticeKind } from './catalogue/index.js';
 export { LANGUAGES } from './treesitter/frontend.js';
-export type { Checker, SpecVerdict } from './verify.js';
+export { verifyModels, type Checker, type SpecVerdict, type VerificationResult } from './verify.js';
 export type { PatternInstance } from './patterns.js';
 export type { ParadigmProfile } from './paradigm.js';
 export { mapProjects, modelDrift, modelFileOf, projectMapMarkdown, type DiscoverOptions, type PlacementSuggestion, type ProjectInfo, type ProjectLink, type ProjectMap, type ProjectMapOptions, type SharedLibrary } from './c4/index.js';

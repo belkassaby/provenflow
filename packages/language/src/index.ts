@@ -13,6 +13,8 @@ export * from './importers.js';
 export * from './probabilistic.js';
 export * from './nurv.js';
 export * from './semantics.js';
+export * from './epistemic.js';
+export * from './deontic.js';
 export * from './conformance.js';
 export { astToModel } from './ast-to-model.js';
 export { createStateDiagramServices, type StateDiagramServices } from './state-diagram-module.js';

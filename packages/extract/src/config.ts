@@ -131,6 +131,30 @@ export interface AgentPolicyConfig {
     authors?: string[];
     /** Agent Trace records: files or folders, relative to the root (default `.agent-trace`); notes under refs/notes/agent-trace are read too. */
     traces?: string[];
+    /** Deontic policies for agent-written lines, checked on every review of a change with them (agent-policy.ts). */
+    deontic?: AgentDeonticPolicy[];
+}
+
+/** What agent-written lines of a change can do that a deontic policy speaks of. */
+export type AgentEvent = 'unknown-state-write' | 'new-dependency' | 'facade-bypass' | 'dynamic-import';
+/** What holds, or not, for the whole change. */
+export type AgentCondition = 'lockfile-changed' | 'osv-checked' | 'test-changed';
+
+/**
+ * A policy for agent-written lines, in the deontic forms of .pflow: `forbidden` an event `unless`
+ * every condition holds, or `obligated` a condition `before` an event (within the change), or on
+ * every change with agent-written lines when `before` is left out.
+ */
+export interface AgentDeonticPolicy {
+    name?: string;
+    forbidden?: AgentEvent;
+    unless?: AgentCondition | AgentCondition[];
+    obligated?: AgentCondition;
+    before?: AgentEvent;
+    /** Severity of a violation (default error, which fails the check). */
+    severity?: 'error' | 'warning' | 'info';
+    /** Why the policy holds: the fix of a violation. */
+    reason?: string;
 }
 
 /**

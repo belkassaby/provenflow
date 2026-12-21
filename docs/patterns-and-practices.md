@@ -27,6 +27,7 @@ What `pflow extract` and the editor's Code base review check, entry by entry. Se
 | [Shared State Is Incorrect State](#shared-state-is-incorrect-state) | principle | `stale-write-after-await` | on |
 | [Await Every Promise](#await-every-promise) | principle | `floating-promise`, `async-foreach`, `async-promise-executor` | on |
 | [Recheck Cancellation After Await](#recheck-cancellation-after-await) | principle | `commit-after-cancel` | on |
+| [Policies for Agent-Written Code](#policies-for-agent-written-code) | principle | `agent-policy-violated` | on |
 | [Use the Safe API](#use-the-safe-api) | principle | `deprecated-buffer-constructor`, `string-timer`, `insecure-random`, `weak-password-hash`, `tls-verification-disabled`, `unsafe-yaml-load`, `unsafe-deserialization`, `subprocess-shell`, `insecure-temp-file`, `naive-utc-datetime`, `redos-regex` | on |
 | [Naming Things](#naming-things) | principle | `naming-convention`, `builtin-shadowing` | on |
 | [Test to Code](#test-to-code) | principle | `untested-complex-function`, `uncovered-change`, `change-without-test`, `mutant-survived` | on |
@@ -852,6 +853,45 @@ async segment(signal: AbortSignal) {
 **What ProvenFlow checks.** On the TypeScript and JavaScript syntax tree, in each async function that checks for cancellation (.aborted, .throwIfAborted(), .isCancellationRequested, a cancelled flag): a statement that writes outside the function (a field or outer variable set to a computed value, or a call named set…, add…, commit…, apply…, update…, remove…, push… on one, or a free function so named) after an await, with no check between the await and the write, following the code in order (nested functions apart; catch and finally blocks are cleanup). Reported once per function. Rules: `commit-after-cancel`.
 
 **Sources.** [MDN](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/throwIfAborted), AbortSignal: throwIfAborted(); [Microsoft Learn](https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads), Cancellation in Managed Threads; [The Pragmatic Programmer, 20th Anniversary Edition (David Thomas and Andrew Hunt, 2019)](https://pragprog.com/titles/tpp20/the-pragmatic-programmer-20th-anniversary-edition/), Topic 33: Breaking Temporal Coupling. Related: [Await Every Promise](#await-every-promise), [Shared State Is Incorrect State](#shared-state-is-incorrect-state).
+
+### Policies for Agent-Written Code
+
+`agent-code-policies` · **State what the lines a coding agent writes must not do, or must come with, as policies the review checks on every change.**
+
+A coding agent writes plausible code fast, and the reviewer reads it as if a colleague had: a new dependency without a lockfile, a value computed into a state variable, an import around a package's entry module all look ordinary in a diff. What a team would never let a person do unasked has to be checked, not hoped for.
+
+**How it works.** Write the rules as deontic policies in provenflow.config.json (agents.deontic), in the forms of .pflow policies: FORBIDDEN an event UNLESS conditions hold, or OBLIGATED a condition BEFORE an event. The review finds the events on the lines agents wrote (commit trailers, Git AI notes, Agent Trace records) and reports each violation with its counterexample: the agent's change, the event and each condition that does not hold.
+
+**When to use it.** In repositories where coding agents commit, for the changes a team wants a person to make or to see first: dependencies, state the models cannot follow, layering.
+
+**When not to.** Not for style: the coding standards already apply to every line, and stricter levels for agent lines are agents.failOn. A policy no change can satisfy only teaches people to bypass the review.
+
+Before:
+
+```ts
+{
+    "agents": { "failOn": "warning" }
+}
+```
+
+After:
+
+```ts
+{
+    "agents": {
+        "deontic": [
+            { "forbidden": "new-dependency", "unless": ["lockfile-changed", "osv-checked"] },
+            { "forbidden": "unknown-state-write" },
+            { "forbidden": "facade-bypass" },
+            { "obligated": "test-changed", "before": "dynamic-import" }
+        ]
+    }
+}
+```
+
+**What ProvenFlow checks.** On a review with a base revision, on the lines coding agents wrote: a state variable set to a computed value (unknown-state-write), a dependency added to package.json, requirements, pyproject.toml, Cargo.toml or go.mod (new-dependency), an import that goes around a package's entry module (facade-bypass), an import of a module named at run time (dynamic-import). Conditions hold for the whole change: a lockfile changed, the run asked osv.dev and it reports nothing on the dependency, a test file changed. A violation is an error by default, whatever the baseline. Rules: `agent-policy-violated`.
+
+**Sources.** [Deontic logic (Stanford Encyclopedia of Philosophy)](https://plato.stanford.edu/entries/logic-deontic/), obligation, permission and prohibition; [Agent Trace](https://agent-trace.dev/), attributing lines to AI. Related: [Facade](#facade).
 
 ### Use the Safe API
 

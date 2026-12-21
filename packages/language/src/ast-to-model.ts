@@ -1,5 +1,5 @@
-import type { AttributeType as AstAttributeType, AttributeValue, Diagram, Expression } from './generated/ast.js';
-import type { AttributeType, DiagramModel, StateDef, TransitionDef } from './model.js';
+import type { AttributeType as AstAttributeType, AttributeValue, Diagram, Expression, Policy } from './generated/ast.js';
+import { UNKNOWN, type AttributeType, type DiagramModel, type PolicyDef, type StateDef, type TransitionDef } from './model.js';
 import { diagramAttributes, diagramStates, diagramVariables } from './state-diagram-validator.js';
 
 /** Converts a parsed `.pflow` document into the plain {@link DiagramModel}. */
@@ -51,6 +51,9 @@ export function astToModel(diagram: Diagram): DiagramModel {
                     expression: expressionText(element.expression)
                 });
                 break;
+            case 'Policy':
+                (model.policies ??= []).push(policyOf(element));
+                break;
             case 'AttributeBlock':
             case 'VariableBlock':
             case 'State':
@@ -75,8 +78,18 @@ function convertType(type: AstAttributeType): AttributeType {
     }
 }
 
+function policyOf(element: Policy): PolicyDef {
+    const policy: PolicyDef = { kind: element.kind, expression: expressionText(element.expression) };
+    if (element.name) policy.name = element.name;
+    if (element.unless) policy.unless = expressionText(element.unless);
+    if (element.before) policy.before = expressionText(element.before);
+    return policy;
+}
+
 function valueToString(value: AttributeValue): string {
     switch (value.$type) {
+        case 'UnknownValue':
+            return UNKNOWN;
         case 'BooleanValue':
             return value.value;
         case 'IntegerValue':

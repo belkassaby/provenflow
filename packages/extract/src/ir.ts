@@ -89,7 +89,8 @@ export type ResourceKind =
 /** Acquisition or release of a resource that must be given back. */
 export interface ResourceOpFact {
     kind: ResourceKind;
-    op: 'acquire' | 'release';
+    /** hand-off: the handle is passed to code the analysis does not follow, which may release it. */
+    op: 'acquire' | 'release' | 'hand-off';
     /** Class id (for methods) or function id (for free functions). */
     owner: string;
     ownerKind: 'class' | 'function';
@@ -243,6 +244,8 @@ export interface ModuleFact {
     language: Language;
     lines: number;
     imports: ImportFact[];
+    /** `import(expr)` / `require(expr)` of a name computed at run time (the specifier is the expression): the module is not known. */
+    dynamicImports?: ImportFact[];
     /** Module-level mutable variables (`let`/`var`, Python globals reassigned). */
     mutableGlobals: Array<{ name: string; loc: Location }>;
     /** In-place mutations of values not owned by the function doing them. */

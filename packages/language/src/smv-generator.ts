@@ -1,4 +1,6 @@
-import { attributeDomain, deadEndStates, hasData, successors, type DiagramModel, type TransitionDef } from './model.js';
+import { modelSpecs } from './deontic.js';
+import { knownDefines, smvExpression } from './epistemic.js';
+import { attributeDomain, deadEndStates, hasData, successors, UNKNOWN, type DiagramModel, type TransitionDef } from './model.js';
 
 export interface GeneratedModel {
     /** The nuXmv input file. */
@@ -17,8 +19,11 @@ export class GenerationError extends Error {}
  *  - several initial states are supported (`init(state) := {s0, s2}`);
  *  - dead-end states no longer produce `state = s0 : {};` syntax errors,
  *    they stutter (loop on themselves) so that every path is infinite;
- *  - states without a value for an attribute leave it unconstrained;
- *  - FAIRNESS/JUSTICE constraints and LTL, CTL and invariant specifications.
+ *  - states without a value for an attribute leave it unconstrained, and so
+ *    do the states where it is `unknown`, with the DEFINE `known__a` false
+ *    there for is_known(a) / is_unknown(a) (epistemic.ts);
+ *  - FAIRNESS/JUSTICE constraints, LTL, CTL and invariant specifications, and
+ *    the deontic policies compiled to specifications (deontic.ts).
  */
 export function generateSmv(model: DiagramModel): GeneratedModel {
     if (model.states.length === 0) {
@@ -85,7 +90,7 @@ export function generateSmv(model: DiagramModel): GeneratedModel {
         let unassigned = 0;
         for (const state of model.states) {
             const value = state.values[attribute.name];
-            if (value === undefined || value === '') {
+            if (value === undefined || value === '' || value === UNKNOWN) {
                 unassigned++;
                 continue;
             }
@@ -103,17 +108,25 @@ export function generateSmv(model: DiagramModel): GeneratedModel {
         lines.push(`${indent}esac;`);
     }
 
+    lines.push(...defineSection(model, indent));
+
     if (data) lines.push(...transRelation(model, indent));
 
     // ----- Fairness and specifications ---------------------------------------
     for (const f of model.fairness) {
-        lines.push(`${f.kind}`, `${indent}${f.expression};`);
+        lines.push(`${f.kind}`, `${indent}${smvExpression(f.expression)};`);
     }
-    for (const s of model.specs) {
-        lines.push(`${s.kind}${s.name ? ` NAME ${s.name} :=` : ''}`, `${indent}${s.expression};`);
+    for (const s of modelSpecs(model)) {
+        lines.push(`${s.kind}${s.name ? ` NAME ${s.name} :=` : ''}`, `${indent}${smvExpression(s.expression)};`);
     }
 
     return { text: lines.join('\n') + '\n', notes };
+}
+
+/** DEFINE known__a for the attributes is_known(a) / is_unknown(a) test; nothing when none does. */
+function defineSection(model: DiagramModel, indent: string): string[] {
+    const known = knownDefines(model, indent);
+    return known.length === 0 ? [] : ['DEFINE', `${indent}-- what each state knows (is_known / is_unknown)`, ...known];
 }
 
 function setOrValue(values: string[]): string {
@@ -130,7 +143,7 @@ function transRelation(model: DiagramModel, indent: string): string[] {
     const ranges = new Map(model.variables.filter(v => v.type.kind === 'range').map(v => [v.name, v.type as { low: number; high: number }]));
     const enabled = (t: TransitionDef) => {
         const parts = [`state = ${t.source}`];
-        if (t.guard) parts.push(`(${t.guard})`);
+        if (t.guard) parts.push(`(${smvExpression(t.guard)})`);
         for (const u of t.updates ?? []) {
             const r = ranges.get(u.variable);
             const constant = /^-?\d+$/.test(u.expression.trim()) ? Number(u.expression) : undefined;
@@ -145,7 +158,7 @@ function transRelation(model: DiagramModel, indent: string): string[] {
         const next = [`next(state) = ${t.target}`];
         for (const v of model.variables) {
             const u = t.updates?.find(x => x.variable === v.name);
-            next.push(`next(${v.name}) = ${u ? `(${u.expression})` : v.name}`);
+            next.push(`next(${v.name}) = ${u ? `(${smvExpression(u.expression)})` : v.name}`);
         }
         lines.push(`${indent}${i === 0 ? '  ' : '| '}(${enabled(t)} & ${next.join(' & ')})${t.label ? ` -- ${t.label}` : ''}`);
     });

@@ -372,7 +372,7 @@ class StateMachine:
         """Atoms / attribute values of the current state, as in the diagram (L(s))."""
         v = dict(LABELS[self.state])
         for name, value in self.free_values.items():
-            if v.get(name) is None:
+            if _free(v.get(name)):
                 v[name] = value
         v.update(self.variables)
         v["state"] = self.state.value
@@ -475,7 +475,7 @@ class StateMachine:
         for name, value in values.items():
             if name not in DOMAINS or name in VARIABLES:
                 raise InvalidTransition("unknown attribute %r (variables change only through transitions)" % (name,))
-            if LABELS[target].get(name) is not None:
+            if not _free(LABELS[target].get(name)):
                 raise InvalidTransition("%s is fixed to %r in state %s" % (name, LABELS[target][name], target.value))
             if value not in DOMAINS[name]:
                 raise InvalidTransition("%r is not in the domain of %s" % (value, name))
@@ -620,6 +620,11 @@ class StateMachine:
 
 def _noop(*_args, **_kwargs):
     return None
+
+
+def _free(label):
+    """A label the running system sets: none in the diagram (any value), or UNKNOWN (not known statically)."""
+    return label is None or label is globals().get("UNKNOWN")
 
 
 def _to_event(event):

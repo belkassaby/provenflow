@@ -1,9 +1,10 @@
-import { isBinaryExpression, isBooleanLiteral, isNameReference, isNumberLiteral, isPathQuantifiedExpression, isStateVariable, isUnaryExpression, type Diagram, type Expression } from './generated/ast.js';
-import type { DiagramModel, TransitionDef } from './model.js';
+import { knownPredicate, truthInterval, type Truth } from './epistemic.js';
+import { isBinaryExpression, isBooleanLiteral, isKnownPredicate, isNameReference, isNumberLiteral, isPathQuantifiedExpression, isStateVariable, isUnaryExpression, type Diagram, type Expression } from './generated/ast.js';
+import { UNKNOWN, type DiagramModel, type TransitionDef } from './model.js';
 import { parseDiagram } from './parse.js';
 import { serializeDiagram } from './serializer.js';
 
-/** A value of the model: booleans, integers and enumeration symbols (or undefined when free). */
+/** A value of the model: booleans, integers and enumeration symbols (or undefined when free, {@link UNKNOWN} when not known). */
 export type Value = boolean | number | string | undefined;
 export type Valuation = Record<string, Value>;
 
@@ -54,8 +55,22 @@ export class Semantics {
     valuation(config: Configuration): Valuation {
         const s = this.model.states.find(x => x.name === config.state);
         const v: Valuation = { state: config.state };
-        for (const a of this.model.attributes) v[a.name] = s?.values[a.name] !== undefined ? literal(s.values[a.name], a.type.kind) : undefined;
+        for (const a of this.model.attributes) {
+            const text = s?.values[a.name];
+            v[a.name] = text === UNKNOWN ? UNKNOWN : text !== undefined ? literal(text, a.type.kind) : undefined;
+        }
         return { ...v, ...config.variables };
+    }
+
+    /**
+     * Whether a transition's guard holds, as a truth interval: [false, true] when it reads an
+     * attribute the state leaves unknown (the transition may or may not be taken in the code).
+     */
+    guardTruth(index: number, config: Configuration): Truth {
+        const guard = this.guards[index];
+        if (!guard) return { low: true, high: true };
+        const v = this.valuation(config);
+        return truthInterval(guard, e => this.evaluate(e, v), v);
     }
 
     /** Indices of the transitions enabled in a configuration. */
@@ -115,17 +130,23 @@ export class Semantics {
 
 /** Evaluates an expression over the current valuation (no temporal operators). */
 export function evaluate(e: Expression, v: Valuation, names: Set<string>): Value {
-    if (isBooleanLiteral(e)) return e.value === 'TRUE';
-    if (isNumberLiteral(e)) return e.value;
-    if (isStateVariable(e)) return v['state'];
-    if (isNameReference(e)) return names.has(e.name) ? v[e.name] : e.name;
-    if (isPathQuantifiedExpression(e)) throw new EvaluationError('CTL path quantifiers cannot be evaluated on one state.');
     if (isUnaryExpression(e)) {
         if (e.operator === '!') return !truthy(evaluate(e.operand, v, names));
         if (e.operator === '-') return -num(evaluate(e.operand, v, names));
         throw new EvaluationError(`Temporal operator ${e.operator} needs a trace.`);
     }
     if (isBinaryExpression(e)) return applyBinary(e.operator, () => evaluate(e.left, v, names), () => evaluate(e.right, v, names));
+    return leafValue(e, v, names);
+}
+
+/** Literals, the state, names and the knowledge predicates. */
+function leafValue(e: Expression, v: Valuation, names: Set<string>): Value {
+    if (isBooleanLiteral(e)) return e.value === 'TRUE';
+    if (isNumberLiteral(e)) return e.value;
+    if (isStateVariable(e)) return v['state'];
+    if (isKnownPredicate(e)) return knownPredicate(e, v);
+    if (isNameReference(e)) return names.has(e.name) ? v[e.name] : e.name;
+    if (isPathQuantifiedExpression(e)) throw new EvaluationError('CTL path quantifiers cannot be evaluated on one state.');
     throw new EvaluationError('Unsupported expression.');
 }
 

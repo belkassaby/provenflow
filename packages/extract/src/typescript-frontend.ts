@@ -201,6 +201,7 @@ class Extractor {
     private visitNode(node: ts.Node): void {
         this.stateFacts(node);
         this.resources.visit(node);
+        this.resources.handOff(node);
         if (ts.isClassDeclaration(node) && node.name) this.facts.classes.push(this.shapes.classFact(node));
         if (ts.isInterfaceDeclaration(node)) this.facts.interfaces.push(this.shapes.interfaceFact(node));
         if (ts.isTypeAliasDeclaration(node) && ts.isFunctionTypeNode(node.type)) {

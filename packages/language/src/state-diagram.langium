@@ -19,6 +19,15 @@
  *   s1 -> s0 : "release";
  *
  *   LTLSPEC G (request -> F status = busy);
+ *
+ * A state may leave an attribute `unknown` (what the code does there is not
+ * known: an unresolved call, reflection, an unanalysed dependency), which
+ * properties test with is_known(a) / is_unknown(a). Deontic policies are
+ * sugar over the specifications:
+ *
+ *   FORBIDDEN status = busy UNLESS O request;
+ *   OBLIGATED request BEFORE status = busy;
+ *   PERMITTED status = ready;
  ******************************************************************************/
 grammar StateDiagram
 
@@ -32,7 +41,7 @@ DiagramName returns string:
     ID | 'G' | 'F' | 'X' | 'U' | 'V' | 'Y' | 'Z' | 'H' | 'O' | 'S' | 'T' | 'A' | 'E';
 
 Element:
-    AttributeBlock | VariableBlock | State | Transition | Fairness | Specification;
+    AttributeBlock | VariableBlock | State | Transition | Fairness | Specification | Policy;
 
 // ---------------------------------------------------------------------------
 // Attributes (atoms) and their domains
@@ -84,8 +93,11 @@ State:
 Assignment:
     attribute=[Attribute:ID] '=' value=AttributeValue;
 
+// `unknown`: the value in this state is not known (any value of the domain, and
+// is_unknown(a) holds), rather than a value assumed.
 AttributeValue:
-    {infer BooleanValue} value=('TRUE' | 'FALSE')
+    {infer UnknownValue} 'unknown'
+  | {infer BooleanValue} value=('TRUE' | 'FALSE')
   | {infer IntegerValue} value=SignedInt
   | {infer SymbolValue} symbol=ID;
 
@@ -113,6 +125,16 @@ Fairness:
 
 Specification:
     kind=('LTLSPEC' | 'CTLSPEC' | 'INVARSPEC') ('NAME' name=ID ':=')? expression=Expression ';'?;
+
+// Deontic policies, compiled to specifications (deontic.ts):
+//   FORBIDDEN p;                 INVARSPEC !(p)
+//   FORBIDDEN p UNLESS c;        INVARSPEC (p -> c), or LTLSPEC G (p -> c) when c looks at the past
+//   OBLIGATED p;                 INVARSPEC p
+//   OBLIGATED p BEFORE q;        LTLSPEC G (q -> Y (O p)): p held at some step before q
+//   PERMITTED p;                 CTLSPEC EF p: some run reaches p
+Policy:
+    kind=('FORBIDDEN' | 'OBLIGATED' | 'PERMITTED') ('NAME' name=ID ':=')? expression=Expression
+    ('UNLESS' unless=Expression | 'BEFORE' before=Expression)? ';'?;
 
 // Expressions follow the nuXmv operator precedence (lowest first).
 Expression:
@@ -168,6 +190,7 @@ Primary infers Expression:
   | {infer BooleanLiteral} value=('TRUE' | 'FALSE')
   | {infer NumberLiteral} value=INT
   | {infer StateVariable} 'state'
+  | {infer KnownPredicate} operator=('is_known' | 'is_unknown') '(' attribute=[Attribute:ID] ')'
   | {infer NameReference} name=ID;
 
 // ---------------------------------------------------------------------------

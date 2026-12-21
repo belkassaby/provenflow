@@ -37,7 +37,7 @@ export function analyseArchitecture(facts: Facts, config: ProvenflowConfig): Arc
         ...(config.packageEntries !== false ? facadeBypasses(facts, layerOf, packages) : []),
         ...fileCycles(facts, layerOf).map(importCycle)
     ];
-    return { models: names.length > 1 ? [layerModel(names, edges)] : [], findings, edges: edges.map(({ imports: _imports, ...e }) => e), facades };
+    return { models: names.length > 1 ? [layerModel(names, edges, dynamicImportsByLayer(facts, layerOf))] : [], findings, edges: edges.map(({ imports: _imports, ...e }) => e), facades };
 }
 
 /** Layer -> layer imports (tests left out), with every offending import. */
@@ -64,7 +64,7 @@ function layerEdges(facts: Facts, layerOf: Map<string, string>): Edge[] {
  * The layer graph as a model. Direct rules are checked on the import graph (with the offending
  * imports); the model checks what only shows transitively: a layer reaching itself again.
  */
-function layerModel(names: string[], edges: Edge[]): ExtractedModel {
+function layerModel(names: string[], edges: Edge[], dynamic: Map<string, Array<ImportFact & { file: string }>>): ExtractedModel {
     const b = new ModelBuilder('architecture', 'architecture', 'layer dependencies');
     for (const n of names) b.state(n, true);
     b.state('end');
@@ -72,6 +72,7 @@ function layerModel(names: string[], edges: Edge[]): ExtractedModel {
     for (const e of edges.filter(e => names.includes(e.from) && names.includes(e.to))) {
         b.transition(e.from, e.to, { event: `${e.count} import(s)${e.typeOnly ? ', types only' : ''}`, loc: e.example, text: e.imports[0]?.specifier });
     }
+    addDynamicImports(b, names, dynamic);
     for (const n of names) {
         const id = b.idOf(n)!;
         b.spec('CTLSPEC', `no_cycle_${id}`, `AG (state = ${id} -> AX !(EF state = ${id}))`, {
@@ -86,6 +87,37 @@ function layerModel(names: string[], edges: Edge[]): ExtractedModel {
         });
     }
     return b.build();
+}
+
+/** The value of the state a dynamic import goes to (not a layer name). */
+const DYNAMIC_IMPORT = '<dynamic import>';
+
+/** Dynamic imports (`import(name)`) of each layer, outside tests. */
+function dynamicImportsByLayer(facts: Facts, layerOf: Map<string, string>): Map<string, Array<ImportFact & { file: string }>> {
+    const byLayer = new Map<string, Array<ImportFact & { file: string }>>();
+    for (const m of facts.modules) {
+        const layer = layerOf.get(m.file);
+        if (m.isTest || !layer) continue;
+        for (const imp of m.dynamicImports ?? []) byLayer.set(layer, [...(byLayer.get(layer) ?? []), { ...imp, file: m.file }]);
+    }
+    return byLayer;
+}
+
+/**
+ * A layer that imports a module chosen at run time may depend on any layer: the import goes to a
+ * state whose layer is unknown, and from there to every layer. A cycle found through it is unknown,
+ * not reported, and no cycle is proved absent without accounting for it.
+ */
+function addDynamicImports(b: ModelBuilder, names: string[], dynamic: Map<string, Array<ImportFact & { file: string }>>): void {
+    const layers = [...dynamic.keys()].filter(l => names.includes(l));
+    if (layers.length === 0) return;
+    b.unknownState(DYNAMIC_IMPORT, 'module chosen at run time', 'imported_layer');
+    for (const layer of layers) {
+        const imports = dynamic.get(layer)!;
+        b.transition(layer, DYNAMIC_IMPORT, { event: `${imports.length} dynamic import(s)`, loc: imports[0].loc, text: imports[0].specifier });
+    }
+    for (const n of [...names, 'end']) b.transition(DYNAMIC_IMPORT, n, { event: 'whichever module it loads' });
+    b.notes.push(`Dynamic imports in ${layers.join(', ')} (${layers.map(l => formatLocation(dynamic.get(l)![0].loc)).join(', ')}): the layer they load is not known, so a cycle through them is neither reported nor ruled out, and the layer rules do not cover them.`);
 }
 
 /** Direct layer violations, with the offending imports. */

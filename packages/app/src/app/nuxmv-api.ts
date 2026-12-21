@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { matchResults, type NuxmvOutput } from '@provenflow/language';
+import { matchResults, modelSpecs, type NuxmvOutput } from '@provenflow/language';
 import { DiagramStore } from './diagram-store';
 
 export type Engine = 'bdd' | 'bmc' | 'ic3';
@@ -51,7 +51,8 @@ export class NuxmvApi {
 
     async verify(): Promise<void> {
         const generated = this.store.generated();
-        const specs = this.store.model().specs;
+        // The diagram's specifications, then its deontic policies as nuXmv checks them.
+        const specs = modelSpecs(this.store.model());
         if (generated.error) {
             this.store.setVerification({ running: false, errors: [generated.error], warnings: [], results: specs.map(() => undefined) });
             return;

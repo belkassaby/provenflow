@@ -3,7 +3,7 @@ import { hookCommand } from './commands/agents.js';
 import { c4Command } from './commands/c4.js';
 import { trendsCommand } from './commands/trends.js';
 import { benchCommand } from './commands/bench.js';
-import { feedbackCommand } from './commands/feedback.js';
+import { calibrateReviewCommand, feedbackCommand } from './commands/feedback.js';
 import { serveCommand } from './commands/serve.js';
 import { catalogueCommand } from './commands/catalogue.js';
 import { baselineCommand, compareCommand, extractCommand, fixPrCommand, initCommand, mutateCommand, postReviewCommand, reviewCommand } from './commands/code.js';
@@ -35,9 +35,9 @@ const USAGE = `Usage:
                                                  check a recorded run against the model (exit 4 if it deviates)
 
 Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rust, Swift, Ruby, PHP, R):
-  pflow extract <dir> [-o dir] [--config file] [--fail-on error|warning|info|none] [--fix]
+  pflow extract <dir> [-o dir] [--config file] [--fail-on error|warning|info|none] [--fix] [--verify-mutation]
                 [--checks id,id... | --skip id,id...]
-                [--llm anthropic:<model>|openai:<model>|ollama:<model>] [--llm-fixes N]
+                [--llm anthropic:<model>|openai:<model>|ollama:<model>] [--llm-fixes N] [--llm-repair-attempts N]
                 [--coverage report]... [--baseline file | --no-baseline] [--no-analyzers] [--no-confirm]
                 [--progress-json]  (each step as a "pflow-progress {json}" line on stderr, for IDEs)
                                                  verified models (state machines, resource lifecycles,
@@ -52,7 +52,7 @@ Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rus
                                                  other, and where code belongs; --merge adds them to the
                                                  code base's own workspace.dsl
   pflow review <dir> [--base <git-ref>] [--files] [--new-only] [--mutate N] [--coverage report]...
-               [--fix] [--github] [--check-run] [--github-out file] [--azure] [--state dir] [--fail-on ...]
+               [--fix [--verify-mutation]] [--github] [--check-run] [--github-out file] [--azure] [--state dir] [--fail-on ...]
                [--llm provider:model --summary]
                                                  the findings on the lines changed since --base; --new-only
                                                  drops those the base already had; --mutate mutation-tests
@@ -86,6 +86,12 @@ Code bases (TypeScript, Python, Java, Kotlin, Groovy, Scala, C, C++, C#, Go, Rus
                                                  comments (false positive, fixed, declined), added to
                                                  the file; reviews read it to stop repeating disputed
                                                  findings
+  pflow calibrate-review <dir> [--feedback file] [--report dir|report.json]... [--write]
+                                                 what the answers of this version say: rules to send to
+                                                 the summary, ignore entries for disputed findings still
+                                                 reported (--write adds both to the config), and verified
+                                                 patches as few-shot exemplars for the LLM's fixes
+                                                 (.provenflow/exemplars.json)
   pflow init <dir> [-o file] [--force] [--instructions --llm provider:model [--base ref]]
                                                  propose provenflow.config.json from the code and the
                                                  languages' coding standards; --instructions also turns
@@ -115,6 +121,7 @@ const CODE_COMMANDS: Record<string, CodeCommand> = {
     mutate: mutateCommand,
     init: initCommand,
     'fix-pr': fixPrCommand,
+    'calibrate-review': calibrateReviewCommand,
     'post-review': file => postReviewCommand(file)
 };
 
